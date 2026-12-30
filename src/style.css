@@ -227,6 +227,41 @@ select option {
   border-color: #65744e;
 }
 
+.effect-card.is-dragging {
+  opacity: 0.4;
+}
+
+.rack-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.rack-actions button {
+  width: 28px;
+  height: 24px;
+  border: 1px solid #525a4b;
+  border-radius: 4px;
+  color: #bfc5b8;
+  background: #20261f;
+  cursor: pointer;
+}
+
+.rack-actions button:hover:not(:disabled) {
+  border-color: #d3fa67;
+  color: #d3fa67;
+}
+
+.rack-actions button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.rack-actions .rack-drag {
+  cursor: grab;
+}
+
 .effect-heading {
   display: flex;
   align-items: center;

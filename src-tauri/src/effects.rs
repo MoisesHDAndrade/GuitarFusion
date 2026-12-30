@@ -1,6 +1,42 @@
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RackEffect {
+    Gate,
+    Compressor,
+    Overdrive,
+    Distortion,
+    Fuzz,
+    Eq,
+    Chorus,
+    Delay,
+    Reverb,
+}
+
+const DEFAULT_RACK_ORDER: [RackEffect; 9] = [
+    RackEffect::Gate,
+    RackEffect::Compressor,
+    RackEffect::Overdrive,
+    RackEffect::Distortion,
+    RackEffect::Fuzz,
+    RackEffect::Eq,
+    RackEffect::Chorus,
+    RackEffect::Delay,
+    RackEffect::Reverb,
+];
+
+fn encode_rack_order(order: [RackEffect; 9]) -> u64 {
+    order.iter().enumerate().fold(0, |packed, (index, effect)| {
+        packed | ((*effect as u64) << (index * 4))
+    })
+}
+
+fn decode_rack_order(packed: u64) -> [RackEffect; 9] {
+    std::array::from_fn(|index| DEFAULT_RACK_ORDER[((packed >> (index * 4)) & 0xf) as usize])
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -8,6 +44,9 @@ pub struct EffectSettings {
     pub output_level: f32,
     pub bass: f32,
     pub treble: f32,
+    pub rack_order: [RackEffect; 9],
+    pub gate: GateSettings,
+    pub eq: EqSettings,
     pub compressor: CompressorSettings,
     pub overdrive: OverdriveSettings,
     pub distortion: DistortionSettings,
@@ -24,6 +63,9 @@ impl Default for EffectSettings {
             output_level: 0.5,
             bass: 0.5,
             treble: 0.5,
+            rack_order: DEFAULT_RACK_ORDER,
+            gate: GateSettings::default(),
+            eq: EqSettings::default(),
             compressor: CompressorSettings::default(),
             overdrive: OverdriveSettings::default(),
             distortion: DistortionSettings::default(),
@@ -38,10 +80,22 @@ impl Default for EffectSettings {
 
 impl EffectSettings {
     pub fn normalized(mut self) -> Result<Self, String> {
+        for effect in DEFAULT_RACK_ORDER {
+            if self
+                .rack_order
+                .iter()
+                .filter(|item| **item == effect)
+                .count()
+                != 1
+            {
+                return Err("Rack order must contain each effect exactly once".to_owned());
+            }
+        }
         let values = [
             self.output_level,
             self.bass,
             self.treble,
+            self.gate.threshold_db,
             self.compressor.threshold_db,
             self.compressor.ratio,
             self.overdrive.drive,
@@ -81,6 +135,7 @@ impl EffectSettings {
         self.output_level = self.output_level.clamp(0.0, 1.0);
         self.bass = self.bass.clamp(0.0, 1.0);
         self.treble = self.treble.clamp(0.0, 1.0);
+        self.gate.threshold_db = self.gate.threshold_db.clamp(-80.0, 0.0);
         self.compressor.threshold_db = self.compressor.threshold_db.clamp(-36.0, 0.0);
         self.compressor.ratio = self.compressor.ratio.clamp(1.0, 12.0);
         self.overdrive.drive = self.overdrive.drive.clamp(1.0, 30.0);
@@ -113,6 +168,34 @@ impl EffectSettings {
         self.reverb.room = self.reverb.room.clamp(0.1, 0.95);
         self.reverb.mix = self.reverb.mix.clamp(0.0, 1.0);
         Ok(self)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GateSettings {
+    pub enabled: bool,
+    pub threshold_db: f32,
+}
+
+impl Default for GateSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            threshold_db: -48.0,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EqSettings {
+    pub enabled: bool,
+}
+
+impl Default for EqSettings {
+    fn default() -> Self {
+        Self { enabled: true }
     }
 }
 
@@ -286,6 +369,10 @@ pub struct SharedEffectSettings {
     output_level: AtomicU32,
     bass: AtomicU32,
     treble: AtomicU32,
+    rack_order: AtomicU64,
+    gate_enabled: AtomicBool,
+    gate_threshold_db: AtomicU32,
+    eq_enabled: AtomicBool,
     compressor_enabled: AtomicBool,
     compressor_threshold_db: AtomicU32,
     compressor_ratio: AtomicU32,
@@ -441,6 +528,10 @@ impl SharedEffectSettings {
             output_level: AtomicU32::new(0),
             bass: AtomicU32::new(0),
             treble: AtomicU32::new(0),
+            rack_order: AtomicU64::new(encode_rack_order(DEFAULT_RACK_ORDER)),
+            gate_enabled: AtomicBool::new(false),
+            gate_threshold_db: AtomicU32::new(0),
+            eq_enabled: AtomicBool::new(true),
             compressor_enabled: AtomicBool::new(false),
             compressor_threshold_db: AtomicU32::new(0),
             compressor_ratio: AtomicU32::new(0),
@@ -477,6 +568,14 @@ impl SharedEffectSettings {
         self.bass.store(settings.bass.to_bits(), Ordering::Relaxed);
         self.treble
             .store(settings.treble.to_bits(), Ordering::Relaxed);
+        self.rack_order
+            .store(encode_rack_order(settings.rack_order), Ordering::Relaxed);
+        self.gate_enabled
+            .store(settings.gate.enabled, Ordering::Relaxed);
+        self.gate_threshold_db
+            .store(settings.gate.threshold_db.to_bits(), Ordering::Relaxed);
+        self.eq_enabled
+            .store(settings.eq.enabled, Ordering::Relaxed);
         self.compressor_enabled
             .store(settings.compressor.enabled, Ordering::Relaxed);
         self.compressor_threshold_db.store(
@@ -535,6 +634,10 @@ impl SharedEffectSettings {
             output_level: load_float(&self.output_level),
             bass: load_float(&self.bass),
             treble: load_float(&self.treble),
+            rack_order: decode_rack_order(self.rack_order.load(Ordering::Relaxed)),
+            gate_enabled: self.gate_enabled.load(Ordering::Relaxed),
+            gate_threshold: 10.0_f32.powf(load_float(&self.gate_threshold_db) / 20.0),
+            eq_enabled: self.eq_enabled.load(Ordering::Relaxed),
             compressor_enabled: self.compressor_enabled.load(Ordering::Relaxed),
             compressor_threshold_db: load_float(&self.compressor_threshold_db),
             compressor_ratio: load_float(&self.compressor_ratio),
@@ -573,6 +676,10 @@ pub struct EffectSnapshot {
     output_level: f32,
     bass: f32,
     treble: f32,
+    rack_order: [RackEffect; 9],
+    gate_enabled: bool,
+    gate_threshold: f32,
+    eq_enabled: bool,
     compressor_enabled: bool,
     compressor_threshold_db: f32,
     compressor_ratio: f32,
@@ -608,6 +715,13 @@ pub struct EffectsProcessor {
     bass_state: f32,
     treble_state: f32,
     distortion_bass_state: f32,
+    gate_envelope: f32,
+    gate_gain: f32,
+    gate_attack: f32,
+    gate_release: f32,
+    effect_mix: [f32; 9],
+    effect_mix_initialized: bool,
+    bypass_smoothing: f32,
     compressor_gain: f32,
     overdrive_tone_state: f32,
     fuzz_tone_state: f32,
@@ -633,6 +747,13 @@ impl EffectsProcessor {
             bass_state: 0.0,
             treble_state: 0.0,
             distortion_bass_state: 0.0,
+            gate_envelope: 0.0,
+            gate_gain: 1.0,
+            gate_attack: 1.0 - (-1.0 / (sample_rate * 0.003)).exp(),
+            gate_release: 1.0 - (-1.0 / (sample_rate * 0.05)).exp(),
+            effect_mix: [0.0; 9],
+            effect_mix_initialized: false,
+            bypass_smoothing: 1.0 - (-1.0 / (sample_rate * 0.005)).exp(),
             compressor_gain: 1.0,
             overdrive_tone_state: 0.0,
             fuzz_tone_state: 0.0,
@@ -651,51 +772,106 @@ impl EffectsProcessor {
     }
 
     pub fn process(&mut self, mut sample: f32, settings: EffectSnapshot) -> f32 {
-        if settings.compressor_enabled {
-            sample = self.process_compressor(
-                sample,
-                settings.compressor_threshold_db,
-                settings.compressor_ratio,
-            );
+        for effect in settings.rack_order {
+            let input = sample;
+            let (wet, enabled) = match effect {
+                RackEffect::Gate => (self.process_gate(sample, settings), true),
+                RackEffect::Compressor => (
+                    self.process_compressor(
+                        sample,
+                        settings.compressor_threshold_db,
+                        settings.compressor_ratio,
+                    ),
+                    settings.compressor_enabled,
+                ),
+                RackEffect::Overdrive => {
+                    let gain = 1.0 + settings.overdrive_drive * 1.2;
+                    let driven = (sample * gain).tanh();
+                    let cutoff_hz = 700.0 + settings.overdrive_tone * 10_500.0;
+                    let smoothing = 1.0 - (-TAU * cutoff_hz / self.sample_rate).exp();
+                    self.overdrive_tone_state += (driven - self.overdrive_tone_state) * smoothing;
+                    (
+                        self.overdrive_tone_state * settings.overdrive_level,
+                        settings.overdrive_enabled,
+                    )
+                }
+                RackEffect::Distortion => {
+                    self.distortion_bass_state +=
+                        (sample - self.distortion_bass_state) * self.distortion_bass_smoothing;
+                    let gain = settings.distortion_drive;
+                    (
+                        ((sample - self.distortion_bass_state) * gain).tanh() / gain.sqrt().sqrt(),
+                        settings.distortion_enabled,
+                    )
+                }
+                RackEffect::Fuzz => {
+                    let gain = 1.0 + settings.fuzz_drive * 2.0;
+                    let bias = 0.22;
+                    let driven =
+                        ((sample * gain + bias).tanh() - bias.tanh()) / (1.0 - bias.tanh());
+                    let cutoff_hz = 600.0 + settings.fuzz_tone * 10_400.0;
+                    let smoothing = 1.0 - (-TAU * cutoff_hz / self.sample_rate).exp();
+                    self.fuzz_tone_state += (driven - self.fuzz_tone_state) * smoothing;
+                    (
+                        self.fuzz_tone_state * settings.fuzz_level,
+                        settings.fuzz_enabled,
+                    )
+                }
+                RackEffect::Eq => {
+                    self.bass_state += (sample - self.bass_state) * self.bass_smoothing;
+                    self.treble_state += (sample - self.treble_state) * self.treble_smoothing;
+                    let bass_gain = (settings.bass - 0.5) * 1.5;
+                    let treble_gain = (settings.treble - 0.5) * 1.5;
+                    (
+                        sample
+                            + self.bass_state * bass_gain
+                            + (sample - self.treble_state) * treble_gain,
+                        settings.eq_enabled,
+                    )
+                }
+                RackEffect::Chorus => (
+                    self.process_chorus(sample, settings),
+                    settings.chorus_enabled,
+                ),
+                RackEffect::Delay => (self.process_delay(sample, settings), settings.delay_enabled),
+                RackEffect::Reverb => (
+                    self.process_reverb(sample, settings),
+                    settings.reverb_enabled,
+                ),
+            };
+            let mix = &mut self.effect_mix[effect as usize];
+            let target = if enabled { 1.0 } else { 0.0 };
+            if self.effect_mix_initialized {
+                *mix += (target - *mix) * self.bypass_smoothing;
+            } else {
+                *mix = target;
+            }
+            sample = input + (wet - input) * *mix;
         }
-        if settings.overdrive_enabled {
-            let gain = 1.0 + settings.overdrive_drive * 1.2;
-            let driven = (sample * gain).tanh();
-            let cutoff_hz = 700.0 + settings.overdrive_tone * 10_500.0;
-            let smoothing = 1.0 - (-TAU * cutoff_hz / self.sample_rate).exp();
-            self.overdrive_tone_state += (driven - self.overdrive_tone_state) * smoothing;
-            sample = self.overdrive_tone_state * settings.overdrive_level;
-        }
-        self.distortion_bass_state +=
-            (sample - self.distortion_bass_state) * self.distortion_bass_smoothing;
-        if settings.distortion_enabled {
-            let gain = settings.distortion_drive;
-            sample = ((sample - self.distortion_bass_state) * gain).tanh() / gain.sqrt().sqrt();
-        }
-        if settings.fuzz_enabled {
-            let gain = 1.0 + settings.fuzz_drive * 2.0;
-            let bias = 0.22;
-            let driven = ((sample * gain + bias).tanh() - bias.tanh()) / (1.0 - bias.tanh());
-            let cutoff_hz = 600.0 + settings.fuzz_tone * 10_400.0;
-            let smoothing = 1.0 - (-TAU * cutoff_hz / self.sample_rate).exp();
-            self.fuzz_tone_state += (driven - self.fuzz_tone_state) * smoothing;
-            sample = self.fuzz_tone_state * settings.fuzz_level;
-        }
-        self.bass_state += (sample - self.bass_state) * self.bass_smoothing;
-        self.treble_state += (sample - self.treble_state) * self.treble_smoothing;
-        let bass_gain = (settings.bass - 0.5) * 1.5;
-        let treble_gain = (settings.treble - 0.5) * 1.5;
-        sample += self.bass_state * bass_gain + (sample - self.treble_state) * treble_gain;
-        if settings.chorus_enabled {
-            sample = self.process_chorus(sample, settings);
-        }
-        if settings.delay_enabled {
-            sample = self.process_delay(sample, settings);
-        }
-        if settings.reverb_enabled {
-            sample = self.process_reverb(sample, settings);
-        }
+        self.effect_mix_initialized = true;
         soft_limit(sample * settings.output_level)
+    }
+
+    fn process_gate(&mut self, sample: f32, settings: EffectSnapshot) -> f32 {
+        let level = sample.abs();
+        let envelope_smoothing = if level > self.gate_envelope {
+            self.gate_attack
+        } else {
+            self.gate_release
+        };
+        self.gate_envelope += (level - self.gate_envelope) * envelope_smoothing;
+        let target_gain = if settings.gate_enabled && self.gate_envelope < settings.gate_threshold {
+            0.0
+        } else {
+            1.0
+        };
+        let gain_smoothing = if target_gain > self.gate_gain {
+            self.gate_attack
+        } else {
+            self.gate_release
+        };
+        self.gate_gain += (target_gain - self.gate_gain) * gain_smoothing;
+        sample * self.gate_gain
     }
 
     fn process_compressor(&mut self, sample: f32, threshold_db: f32, ratio: f32) -> f32 {
@@ -748,6 +924,60 @@ impl EffectsProcessor {
             .iter_mut()
             .fold(wet, |signal, filter| filter.process(signal));
         sample * (1.0 - settings.reverb_mix) + wet * settings.reverb_mix
+    }
+}
+
+pub struct RackProcessor {
+    processors: [EffectsProcessor; 2],
+    active: usize,
+    active_order: Option<[RackEffect; 9]>,
+    target_order: Option<[RackEffect; 9]>,
+    fade_position: usize,
+    fade_length: usize,
+}
+
+impl RackProcessor {
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            processors: [
+                EffectsProcessor::new(sample_rate),
+                EffectsProcessor::new(sample_rate),
+            ],
+            active: 0,
+            active_order: None,
+            target_order: None,
+            fade_position: 0,
+            fade_length: (sample_rate as usize / 50).max(1),
+        }
+    }
+
+    pub fn process(&mut self, sample: f32, settings: EffectSnapshot) -> f32 {
+        let active_order = *self.active_order.get_or_insert(settings.rack_order);
+        if self.target_order.is_none() && settings.rack_order != active_order {
+            self.target_order = Some(settings.rack_order);
+            self.fade_position = 0;
+        }
+
+        let mut active_settings = settings;
+        active_settings.rack_order = active_order;
+        let active_output = self.processors[self.active].process(sample, active_settings);
+        let mut next_settings = settings;
+        next_settings.rack_order = self.target_order.unwrap_or(active_order);
+        let next_output = self.processors[1 - self.active].process(sample, next_settings);
+
+        if let Some(target_order) = self.target_order {
+            let mix = self.fade_position as f32 / self.fade_length as f32;
+            let output = active_output + (next_output - active_output) * mix;
+            self.fade_position += 1;
+            if self.fade_position > self.fade_length {
+                self.active = 1 - self.active;
+                self.active_order = Some(target_order);
+                self.target_order = None;
+            }
+            output
+        } else {
+            active_output
+        }
     }
 }
 
@@ -923,6 +1153,9 @@ impl VoiceProcessor {
 pub fn soft_limit(sample: f32) -> f32 {
     const CEILING: f32 = 0.88;
     const HEADROOM: f32 = 1.0 - CEILING;
+    if !sample.is_finite() {
+        return 0.0;
+    }
     let magnitude = sample.abs();
     if magnitude <= CEILING {
         sample
@@ -985,7 +1218,9 @@ impl AllPassFilter {
 
 #[cfg(test)]
 mod tests {
-    use super::{EffectSettings, EffectsProcessor, SharedEffectSettings, VoiceProcessor};
+    use super::{
+        EffectSettings, EffectsProcessor, RackProcessor, SharedEffectSettings, VoiceProcessor,
+    };
     use std::f32::consts::TAU;
 
     #[test]
@@ -1005,6 +1240,9 @@ mod tests {
     #[test]
     fn soft_limiter_preserves_small_signals_and_reduces_peaks() {
         assert_eq!(super::soft_limit(0.4), 0.4);
+        assert_eq!(super::soft_limit(f32::NAN), 0.0);
+        assert_eq!(super::soft_limit(f32::INFINITY), 0.0);
+        assert_eq!(super::soft_limit(f32::NEG_INFINITY), 0.0);
         assert!(super::soft_limit(1.2) > 0.99);
         assert!(super::soft_limit(1.2) < 1.0);
         assert!(super::soft_limit(-1.2) > -1.0);
@@ -1024,6 +1262,89 @@ mod tests {
 
     fn rms(samples: &[f32]) -> f32 {
         (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn gate_attenuates_quiet_input_and_passes_loud_input() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        settings.gate.enabled = true;
+        settings.gate.threshold_db = -40.0;
+        assert!(rms(&sine_output(&settings, 220.0, 0.001)) < 0.00002);
+        assert!(rms(&sine_output(&settings, 220.0, 0.2)) > 0.13);
+        settings.gate.enabled = false;
+        assert!(rms(&sine_output(&settings, 220.0, 0.001)) > 0.0006);
+    }
+
+    #[test]
+    fn rack_order_changes_sound_with_smooth_transition() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        settings.bass = 1.0;
+        settings.overdrive.enabled = true;
+        settings.overdrive.drive = 4.0;
+        let initial = SharedEffectSettings::new(&settings).snapshot();
+        settings.rack_order.swap(2, 5);
+        let reordered = SharedEffectSettings::new(&settings).snapshot();
+        let mut processor = RackProcessor::new(48_000);
+        let mut previous = 0.0;
+        for _ in 0..12_000 {
+            previous = processor.process(0.1, initial);
+        }
+        let before = previous;
+        let mut max_step: f32 = 0.0;
+        for _ in 0..12_000 {
+            let output = processor.process(0.1, reordered);
+            max_step = max_step.max((output - previous).abs());
+            previous = output;
+        }
+        assert!((before - previous).abs() > 0.01);
+        assert!(max_step < 0.005, "largest step: {max_step}");
+    }
+
+    #[test]
+    fn rack_order_rejects_duplicate_effects() {
+        let mut settings = EffectSettings::default();
+        settings.rack_order[0] = settings.rack_order[1];
+        assert!(settings.normalized().is_err());
+    }
+
+    #[test]
+    fn effect_bypass_changes_without_a_large_sample_jump() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        let bypassed = SharedEffectSettings::new(&settings).snapshot();
+        settings.overdrive.enabled = true;
+        let enabled = SharedEffectSettings::new(&settings).snapshot();
+        let mut processor = RackProcessor::new(48_000);
+        let mut previous = 0.0;
+        for _ in 0..12_000 {
+            previous = processor.process(0.1, bypassed);
+        }
+        let before = previous;
+        let mut max_step: f32 = 0.0;
+        for _ in 0..12_000 {
+            let output = processor.process(0.1, enabled);
+            max_step = max_step.max((output - previous).abs());
+            previous = output;
+        }
+        assert!((before - previous).abs() > 0.1);
+        assert!(max_step < 0.005, "largest step: {max_step}");
+    }
+
+    #[test]
+    #[ignore]
+    fn measure_rack_processing_cost() {
+        let sample_rate = 48_000;
+        let settings = EffectSettings::default();
+        let snapshot = SharedEffectSettings::new(&settings).snapshot();
+        let mut processor = RackProcessor::new(sample_rate);
+        let started = std::time::Instant::now();
+        for index in 0..sample_rate * 3 {
+            let input = 0.2 * (TAU * 220.0 * index as f32 / sample_rate as f32).sin();
+            std::hint::black_box(processor.process(input, snapshot));
+        }
+        eprintln!("three seconds of rack processing: {:?}", started.elapsed());
     }
 
     #[test]

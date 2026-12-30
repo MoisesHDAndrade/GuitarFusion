@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createI18n } from "./i18n.js";
+import { DEFAULT_RACK_ORDER, moveRackEffect, normalizeRackOrder } from "./rack.js";
 
 const languageSelect = document.querySelector("#language-select");
 const LANGUAGE_STORAGE_KEY = "guitarfusion.language";
@@ -18,6 +19,7 @@ const refreshButton = document.querySelector("#refresh-devices");
 const presetName = document.querySelector("#preset-name");
 const savePresetButton = document.querySelector("#save-preset");
 const presetButtons = document.querySelector("#preset-buttons");
+const effectsRack = document.querySelector("#effects-rack");
 const deviceNote = document.querySelector("#device-note");
 const message = document.querySelector("#message");
 const tunerToggle = document.querySelector("#tuner-toggle");
@@ -31,6 +33,9 @@ const DEFAULT_SETTINGS = {
   outputLevel: 0.5,
   bass: 0.5,
   treble: 0.5,
+  rackOrder: DEFAULT_RACK_ORDER,
+  gate: { enabled: false, thresholdDb: -48 },
+  eq: { enabled: true },
   compressor: { enabled: false, thresholdDb: -18, ratio: 4 },
   overdrive: { enabled: false, drive: 8, tone: 0.55, level: 0.85 },
   distortion: { enabled: false, drive: 5 },
@@ -218,6 +223,8 @@ function boundedNumber(value, fallback, min, max) {
 function normalizeSettings(value = {}) {
   const defaults = DEFAULT_SETTINGS;
   const readEffect = (name) => value[name] ?? {};
+  const gate = readEffect("gate");
+  const eq = readEffect("eq");
   const compressor = readEffect("compressor");
   const overdrive = readEffect("overdrive");
   const distortion = readEffect("distortion");
@@ -234,6 +241,12 @@ function normalizeSettings(value = {}) {
     outputLevel: boundedNumber(value.outputLevel, defaults.outputLevel, 0, 1),
     bass: boundedNumber(value.bass, defaults.bass, 0, 1),
     treble: boundedNumber(value.treble, defaults.treble, 0, 1),
+    rackOrder: normalizeRackOrder(value.rackOrder),
+    gate: {
+      enabled: Boolean(gate.enabled),
+      thresholdDb: boundedNumber(gate.thresholdDb, defaults.gate.thresholdDb, -80, 0),
+    },
+    eq: { enabled: eq.enabled === undefined ? defaults.eq.enabled : Boolean(eq.enabled) },
     compressor: {
       enabled: Boolean(compressor.enabled),
       thresholdDb: boundedNumber(compressor.thresholdDb, defaults.compressor.thresholdDb, -36, 0),
@@ -404,6 +417,84 @@ function syncControlsFromSettings() {
     const enabled = currentSettings[card.dataset.effectCard].enabled;
     card.classList.toggle("is-bypassed", !enabled);
     card.classList.toggle("is-live", audioRunning && enabled);
+  });
+  renderRack();
+}
+
+function renderRack() {
+  currentSettings.rackOrder.forEach((effect, index) => {
+    const card = effectsRack.querySelector(`[data-effect-card="${effect}"]`);
+    if (effectsRack.children[index] !== card) effectsRack.insertBefore(card, effectsRack.children[index]);
+    const name = card.querySelector("h3").textContent;
+    for (const [selector, key] of [[".rack-earlier", "moveEarlier"], [".rack-later", "moveLater"], [".rack-drag", "dragEffect"]]) {
+      const button = card.querySelector(selector);
+      button.title = t(key, { name });
+      button.setAttribute("aria-label", button.title);
+    }
+    card.querySelector(".rack-earlier").disabled = index === 0;
+    card.querySelector(".rack-later").disabled = index === currentSettings.rackOrder.length - 1;
+  });
+}
+
+function updateRackOrder(effect, position) {
+  currentSettings.rackOrder = moveRackEffect(currentSettings.rackOrder, effect, position);
+  activePresetId = null;
+  renderRack();
+  renderPresetButtons();
+  persistCurrentSettings();
+  sendSettingsToAudio();
+}
+
+function setupRack() {
+  let draggedEffect = null;
+  effectsRack.querySelectorAll("[data-effect-card]").forEach((card) => {
+    const effect = card.dataset.effectCard;
+    const actions = document.createElement("div");
+    actions.className = "rack-actions";
+    for (const [className, symbol, offset] of [["rack-earlier", "↑", -1], ["rack-later", "↓", 1]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.textContent = symbol;
+      button.addEventListener("click", () => {
+        updateRackOrder(effect, currentSettings.rackOrder.indexOf(effect) + offset);
+        const focusTarget = button.disabled ? actions.querySelector(offset < 0 ? ".rack-later" : ".rack-earlier") : button;
+        focusTarget.focus();
+      });
+      actions.append(button);
+    }
+    const handle = document.createElement("button");
+    handle.type = "button";
+    handle.className = "rack-drag";
+    handle.textContent = "⋮⋮";
+    handle.draggable = true;
+    handle.addEventListener("dragstart", (event) => {
+      draggedEffect = effect;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", effect);
+      card.classList.add("is-dragging");
+    });
+    handle.addEventListener("dragend", () => {
+      draggedEffect = null;
+      card.classList.remove("is-dragging");
+    });
+    actions.append(handle);
+    card.append(actions);
+    card.addEventListener("dragover", (event) => {
+      if (draggedEffect) event.preventDefault();
+    });
+    card.addEventListener("drop", (event) => {
+      if (!draggedEffect || draggedEffect === effect) return;
+      event.preventDefault();
+      const bounds = card.getBoundingClientRect();
+      const after = bounds.width < effectsRack.clientWidth * 0.75
+        ? event.clientX > bounds.left + bounds.width / 2
+        : event.clientY > bounds.top + bounds.height / 2;
+      const from = currentSettings.rackOrder.indexOf(draggedEffect);
+      let position = currentSettings.rackOrder.indexOf(effect) + (after ? 1 : 0);
+      if (from < position) position -= 1;
+      updateRackOrder(draggedEffect, position);
+    });
   });
 }
 
@@ -702,6 +793,7 @@ function renderDeviceLabels() {
 languageSelect.addEventListener("change", () => {
   localStorage.setItem(LANGUAGE_STORAGE_KEY, languageSelect.value);
   i18n.apply(languageSelect.value);
+  renderRack();
   renderEngineLabels();
   tunerToggle.querySelector("span:last-child").textContent = t(tunerEnabled ? "tunerOn" : "tunerOff");
   renderTunerReading(lastTunerReading);
@@ -727,6 +819,7 @@ document.querySelectorAll("[data-setting]").forEach((control) => {
   control.addEventListener(eventName, updateSettingsFromControls);
 });
 
+setupRack();
 syncControlsFromSettings();
 renderPresetButtons();
 renderEngineLabels();

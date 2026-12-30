@@ -68,16 +68,6 @@
           </div>
           <div class="mt-2 flex flex-wrap items-center gap-x-5 gap-y-2 md:ml-7">
             <p id="device-note" class="mr-auto text-[10px] text-subtle">Procurando entradas e saídas disponíveis...</p>
-            <label class="master-control flex min-w-[150px] items-center gap-2.5" for="guitar-bass">
-              <span class="font-mono text-[9px] text-muted">GRAVES</span>
-              <input id="guitar-bass" class="range-control flex-1" type="range" min="0" max="100" value="50" step="1" data-setting="bass" data-scale="0.01" data-unit="%" />
-              <output id="guitar-bass-value" class="w-8 text-right font-mono text-[10px] text-ink">50%</output>
-            </label>
-            <label class="master-control flex min-w-[150px] items-center gap-2.5" for="guitar-treble">
-              <span class="font-mono text-[9px] text-muted">AGUDOS</span>
-              <input id="guitar-treble" class="range-control flex-1" type="range" min="0" max="100" value="50" step="1" data-setting="treble" data-scale="0.01" data-unit="%" />
-              <output id="guitar-treble-value" class="w-8 text-right font-mono text-[10px] text-ink">50%</output>
-            </label>
             <label class="master-control flex min-w-[190px] items-center gap-2.5" for="output-control">
               <span class="font-mono text-[9px] text-muted">MASTER</span>
               <input id="output-control" class="range-control output-range flex-1" type="range" min="0" max="100" value="50" step="1" data-setting="outputLevel" data-scale="0.01" data-unit="%" />
@@ -211,14 +201,22 @@
               <p class="mb-0.5 font-mono text-[9px] text-subtle">SIGNAL CHAIN</p>
               <h2 id="rack-title" class="text-sm font-bold">Efeitos</h2>
             </div>
-            <span class="ml-auto font-mono text-[9px] text-subtle">COMP → OD → DIST → FUZZ → MOD → TIME → SPACE</span>
           </div>
 
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          <div id="effects-rack" class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            <article class="effect-card is-bypassed" data-effect-card="gate">
+              <div class="effect-heading">
+                <div><span class="effect-number">DYNAMICS</span><h3>Noise Gate</h3></div>
+                <label class="effect-bypass" title="Ativar noise gate"><input id="gate-enabled" type="checkbox" aria-label="Ativar noise gate" data-setting="gate.enabled" /><span></span></label>
+              </div>
+              <div class="effect-controls">
+                <label class="effect-control" for="gate-threshold"><span>THRESHOLD <output id="gate-threshold-value">-48 dB</output></span><input id="gate-threshold" class="range-control w-full" type="range" min="-80" max="0" value="-48" step="1" data-setting="gate.thresholdDb" data-unit=" dB" /></label>
+              </div>
+            </article>
             <article class="effect-card is-bypassed" data-effect-card="compressor">
               <div class="effect-heading">
-                <div><span class="effect-number">01 / DYNAMICS</span><h3>Compressor</h3></div>
-                <label class="effect-bypass" title="Ativar compressor"><input id="compressor-enabled" type="checkbox" data-setting="compressor.enabled" /><span></span></label>
+                <div><span class="effect-number">DYNAMICS</span><h3>Compressor</h3></div>
+                <label class="effect-bypass" title="Ativar compressor"><input id="compressor-enabled" type="checkbox" aria-label="Ativar compressor" data-setting="compressor.enabled" /><span></span></label>
               </div>
               <div class="effect-controls two-controls">
                 <label class="effect-control" for="compressor-threshold"><span>THRESHOLD <output id="compressor-threshold-value">-18 dB</output></span><input id="compressor-threshold" class="range-control w-full" type="range" min="-36" max="0" value="-18" step="1" data-setting="compressor.thresholdDb" data-unit=" dB" /></label>
@@ -228,8 +226,8 @@
 
             <article class="effect-card is-bypassed" data-effect-card="overdrive">
               <div class="effect-heading">
-                <div><span class="effect-number">02 / GAIN</span><h3>Overdrive</h3></div>
-                <label class="effect-bypass" title="Ativar overdrive"><input id="overdrive-enabled" type="checkbox" data-setting="overdrive.enabled" /><span></span></label>
+                <div><span class="effect-number">GAIN</span><h3>Overdrive</h3></div>
+                <label class="effect-bypass" title="Ativar overdrive"><input id="overdrive-enabled" type="checkbox" aria-label="Ativar overdrive" data-setting="overdrive.enabled" /><span></span></label>
               </div>
               <div class="effect-controls three-controls">
                 <label class="effect-control" for="overdrive-drive"><span>DRIVE <output id="overdrive-drive-value">8.0x</output></span><input id="overdrive-drive" class="range-control w-full" type="range" min="1" max="30" value="8" step="0.1" data-setting="overdrive.drive" data-unit="x" /></label>
@@ -240,8 +238,8 @@
 
             <article class="effect-card" data-effect-card="distortion">
               <div class="effect-heading">
-                <div><span class="effect-number">03 / GAIN</span><h3>Distortion</h3></div>
-                <label class="effect-bypass" title="Ativar distortion"><input id="distortion-enabled" type="checkbox" data-setting="distortion.enabled" checked /><span></span></label>
+                <div><span class="effect-number">GAIN</span><h3>Distortion</h3></div>
+                <label class="effect-bypass" title="Ativar distortion"><input id="distortion-enabled" type="checkbox" aria-label="Ativar distortion" data-setting="distortion.enabled" checked /><span></span></label>
               </div>
               <div class="effect-controls">
                 <label class="effect-control" for="distortion-drive"><span>DRIVE <output id="distortion-drive-value">5.0x</output></span><input id="distortion-drive" class="range-control w-full" type="range" min="1" max="20" value="5" step="0.1" data-setting="distortion.drive" data-unit="x" /></label>
@@ -250,8 +248,8 @@
 
             <article class="effect-card is-bypassed" data-effect-card="fuzz">
               <div class="effect-heading">
-                <div><span class="effect-number">04 / GAIN</span><h3>Fuzz</h3></div>
-                <label class="effect-bypass" title="Ativar fuzz"><input id="fuzz-enabled" type="checkbox" data-setting="fuzz.enabled" /><span></span></label>
+                <div><span class="effect-number">GAIN</span><h3>Fuzz</h3></div>
+                <label class="effect-bypass" title="Ativar fuzz"><input id="fuzz-enabled" type="checkbox" aria-label="Ativar fuzz" data-setting="fuzz.enabled" /><span></span></label>
               </div>
               <div class="effect-controls three-controls">
                 <label class="effect-control" for="fuzz-drive"><span>FUZZ <output id="fuzz-drive-value">12.0x</output></span><input id="fuzz-drive" class="range-control w-full" type="range" min="1" max="30" value="12" step="0.1" data-setting="fuzz.drive" data-unit="x" /></label>
@@ -260,10 +258,21 @@
               </div>
             </article>
 
+            <article class="effect-card" data-effect-card="eq">
+              <div class="effect-heading">
+                <div><span class="effect-number">FILTER</span><h3>EQ</h3></div>
+                <label class="effect-bypass" title="Ativar equalizador"><input id="eq-enabled" type="checkbox" aria-label="Ativar equalizador" data-setting="eq.enabled" checked /><span></span></label>
+              </div>
+              <div class="effect-controls two-controls">
+                <label class="effect-control" for="guitar-bass"><span>GRAVES <output id="guitar-bass-value">50%</output></span><input id="guitar-bass" class="range-control w-full" type="range" min="0" max="100" value="50" step="1" data-setting="bass" data-scale="0.01" data-unit="%" /></label>
+                <label class="effect-control" for="guitar-treble"><span>AGUDOS <output id="guitar-treble-value">50%</output></span><input id="guitar-treble" class="range-control w-full" type="range" min="0" max="100" value="50" step="1" data-setting="treble" data-scale="0.01" data-unit="%" /></label>
+              </div>
+            </article>
+
             <article class="effect-card is-bypassed" data-effect-card="chorus">
               <div class="effect-heading">
-                <div><span class="effect-number">05 / MODULATION</span><h3>Chorus</h3></div>
-                <label class="effect-bypass" title="Ativar chorus"><input id="chorus-enabled" type="checkbox" data-setting="chorus.enabled" /><span></span></label>
+                <div><span class="effect-number">MODULATION</span><h3>Chorus</h3></div>
+                <label class="effect-bypass" title="Ativar chorus"><input id="chorus-enabled" type="checkbox" aria-label="Ativar chorus" data-setting="chorus.enabled" /><span></span></label>
               </div>
               <div class="effect-controls three-controls">
                 <label class="effect-control" for="chorus-rate"><span>RATE <output id="chorus-rate-value">0.8 Hz</output></span><input id="chorus-rate" class="range-control w-full" type="range" min="0.1" max="4" value="0.8" step="0.1" data-setting="chorus.rateHz" data-unit=" Hz" /></label>
@@ -274,8 +283,8 @@
 
             <article class="effect-card is-bypassed" data-effect-card="delay">
               <div class="effect-heading">
-                <div><span class="effect-number">06 / TIME</span><h3>Delay / Echo</h3></div>
-                <label class="effect-bypass" title="Ativar delay"><input id="delay-enabled" type="checkbox" data-setting="delay.enabled" /><span></span></label>
+                <div><span class="effect-number">TIME</span><h3>Delay / Echo</h3></div>
+                <label class="effect-bypass" title="Ativar delay"><input id="delay-enabled" type="checkbox" aria-label="Ativar delay" data-setting="delay.enabled" /><span></span></label>
               </div>
               <div class="effect-controls three-controls">
                 <label class="effect-control" for="delay-time"><span>TIME <output id="delay-time-value">360 ms</output></span><input id="delay-time" class="range-control w-full" type="range" min="50" max="1000" value="360" step="10" data-setting="delay.timeMs" data-unit=" ms" /></label>
@@ -286,8 +295,8 @@
 
             <article class="effect-card is-bypassed" data-effect-card="reverb">
               <div class="effect-heading">
-                <div><span class="effect-number">07 / SPACE</span><h3>Reverb</h3></div>
-                <label class="effect-bypass" title="Ativar reverb"><input id="reverb-enabled" type="checkbox" data-setting="reverb.enabled" /><span></span></label>
+                <div><span class="effect-number">SPACE</span><h3>Reverb</h3></div>
+                <label class="effect-bypass" title="Ativar reverb"><input id="reverb-enabled" type="checkbox" aria-label="Ativar reverb" data-setting="reverb.enabled" /><span></span></label>
               </div>
               <div class="effect-controls two-controls">
                 <label class="effect-control" for="reverb-room"><span>ROOM <output id="reverb-room-value">65%</output></span><input id="reverb-room" class="range-control w-full" type="range" min="10" max="95" value="65" step="1" data-setting="reverb.room" data-scale="0.01" data-unit="%" /></label>

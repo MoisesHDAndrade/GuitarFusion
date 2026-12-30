@@ -49,6 +49,13 @@ const staticTranslations = {
   "05 / MODULATION": ["05 / MODULAÇÃO", "05 / MODULATION"],
   "06 / TIME": ["06 / TEMPO", "06 / TIME"],
   "07 / SPACE": ["07 / ESPAÇO", "07 / SPACE"],
+  "DYNAMICS": ["DINÂMICA", "DYNAMICS"],
+  "GAIN": ["GANHO", "GAIN"],
+  "FILTER": ["FILTRO", "FILTER"],
+  "MODULATION": ["MODULAÇÃO", "MODULATION"],
+  "SPACE": ["ESPAÇO", "SPACE"],
+  "Ativar noise gate": ["Ativar noise gate", "Enable noise gate"],
+  "Ativar equalizador": ["Ativar equalizador", "Enable equalizer"],
   "Ativar compressor": ["Ativar compressor", "Enable compressor"],
   "Ativar overdrive": ["Ativar overdrive", "Enable overdrive"],
   "Ativar distortion": ["Ativar distorção", "Enable distortion"],
@@ -96,6 +103,9 @@ const messages = {
   presetSaved: ["Cadeia “{name}” salva neste computador. Salvar novamente com o mesmo nome atualiza o preset.", "Preset “{name}” saved on this computer. Saving again with the same name updates it."],
   engineStopped: ["O motor de áudio parou.", "The audio engine stopped."],
   defaultDevice: ["padrão", "default"],
+  moveEarlier: ["Mover {name} para antes", "Move {name} earlier"],
+  moveLater: ["Mover {name} para depois", "Move {name} later"],
+  dragEffect: ["Arrastar {name}", "Drag {name}"],
 };
 
 const errorPrefixes = {

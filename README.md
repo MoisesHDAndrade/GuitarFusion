@@ -15,7 +15,7 @@ Tailwind CSS; a captura e o processamento de áudio ficam no Rust.
 
 ### O que você encontra
 
-- **Rack de guitarra:** compressor, overdrive, distorção, fuzz, chorus, delay e reverb.
+- **Rack de guitarra:** noise gate, compressor, overdrive, distorção, fuzz, chorus, delay e reverb. A ordem pode ser alterada por arraste ou pelos botões de movimento e é salva nos presets.
 - **Controle de timbre:** graves e agudos independentes; 50% é a posição neutra.
 - **Afinador cromático** e presets de fábrica para diferentes estilos.
 - **Canal de voz independente:** entrada de microfone, correção de afinação,
@@ -98,7 +98,7 @@ audio capture and processing run in Rust.
 
 ### Features
 
-- **Guitar rack:** compressor, overdrive, distortion, fuzz, chorus, delay, and reverb.
+- **Guitar rack:** noise gate, compressor, overdrive, distortion, fuzz, chorus, delay, and reverb. Effects can be reordered by dragging or using the move buttons, and their order is saved in presets.
 - **Tone controls:** independent bass and treble; 50% is neutral.
 - **Chromatic tuner** and factory presets for a range of styles.
 - **Independent voice channel:** microphone input, pitch correction,

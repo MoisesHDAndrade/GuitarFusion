@@ -1,6 +1,5 @@
 use crate::effects::{
-    soft_limit, EffectSettings, EffectsProcessor, SharedEffectSettings, VoiceProcessor,
-    VoiceSettings,
+    soft_limit, EffectSettings, RackProcessor, SharedEffectSettings, VoiceProcessor, VoiceSettings,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
@@ -1020,9 +1019,11 @@ impl VoicePitchAnalyzer {
         let thread = thread::Builder::new()
             .name("guitarfusion-voice-pitch".to_owned())
             .spawn(move || {
-                const WINDOW_SIZE: usize = 4096;
-                const HOP_SIZE: usize = WINDOW_SIZE / 2;
-                let mut samples = Vec::with_capacity(WINDOW_SIZE);
+                let window_size = ((sample_rate as usize).div_ceil(55) * 2)
+                    .next_power_of_two()
+                    .max(2048);
+                let hop_size = window_size / 4;
+                let mut samples = Vec::with_capacity(window_size);
                 let mut target_hold = PitchTargetHold::default();
 
                 loop {
@@ -1040,7 +1041,7 @@ impl VoicePitchAnalyzer {
                         continue;
                     }
 
-                    while samples.len() < WINDOW_SIZE {
+                    while samples.len() < window_size {
                         match consumer.pop() {
                             Ok(sample) => samples.push(sample),
                             Err(_) => {
@@ -1049,7 +1050,7 @@ impl VoicePitchAnalyzer {
                             }
                         }
                     }
-                    if samples.len() < WINDOW_SIZE {
+                    if samples.len() < window_size {
                         continue;
                     }
 
@@ -1064,8 +1065,8 @@ impl VoicePitchAnalyzer {
                     state
                         .correction_semitones
                         .store(correction.to_bits(), Ordering::Relaxed);
-                    samples.copy_within(HOP_SIZE.., 0);
-                    samples.truncate(WINDOW_SIZE - HOP_SIZE);
+                    samples.copy_within(hop_size.., 0);
+                    samples.truncate(window_size - hop_size);
                 }
             })
             .map_err(|error| format!("Could not start voice pitch analyzer: {error}"))?;
@@ -1245,6 +1246,16 @@ mod tests {
     }
 
     #[test]
+    fn invalid_audio_input_is_silenced_and_extreme_input_is_bounded() {
+        assert_eq!(super::sanitize_audio_input(f32::NAN), 0.0);
+        assert_eq!(super::sanitize_audio_input(f32::INFINITY), 0.0);
+        assert_eq!(super::sanitize_audio_input(f32::NEG_INFINITY), 0.0);
+        assert_eq!(super::sanitize_audio_input(0.5), 0.5);
+        assert_eq!(super::sanitize_audio_input(f32::MAX), 4.0);
+        assert_eq!(super::sanitize_audio_input(f32::MIN), -4.0);
+    }
+
+    #[test]
     fn stream_errors_only_stop_engine_for_unavailable_devices() {
         let (sender, receiver) = std::sync::mpsc::channel();
         let mut report = super::stream_error_callback("test", sender);
@@ -1294,6 +1305,38 @@ mod tests {
     }
 
     #[test]
+    fn voice_pitch_analyzer_responds_with_short_windows_at_supported_rates() {
+        for (sample_rate, frequency, target, window_size) in
+            [(48_000, 225.0, 220.0_f32, 2048), (96_000, 56.0, 55.0, 4096)]
+        {
+            let state = std::sync::Arc::new(super::VoicePitchState::default());
+            let mut settings = EffectSettings::default();
+            settings.voice.enabled = true;
+            settings.voice.autotune = true;
+            state.configure(&settings.voice);
+            let (mut producer, consumer) = rtrb::RingBuffer::new(4096);
+            let _analyzer =
+                super::VoicePitchAnalyzer::spawn(consumer, sample_rate, state.clone()).unwrap();
+
+            for sample in sine_wave(frequency, sample_rate)
+                .into_iter()
+                .take(window_size)
+            {
+                producer.push(sample).unwrap();
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while state.correction() == 0.0 && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            assert!(
+                (state.correction() - 12.0 * (target / frequency).log2()).abs() < 0.1,
+                "{sample_rate} Hz, {frequency} Hz: correction {} semitones",
+                state.correction()
+            );
+        }
+    }
+
+    #[test]
     fn autotuned_voice_output_is_detected_on_the_target_note() {
         let sample_rate = 48_000;
         let mut settings = EffectSettings::default();
@@ -1318,6 +1361,45 @@ mod tests {
             reading.frequency_hz.unwrap(),
             reading.cents.unwrap()
         );
+    }
+
+    #[test]
+    fn autotune_detects_and_corrects_changing_voice_notes() {
+        let sample_rate = 48_000;
+        let mut settings = EffectSettings::default();
+        settings.voice.enabled = true;
+        settings.voice.autotune = true;
+        settings.voice.tune_strength = 1.0;
+        settings.voice.compression = 0.0;
+        settings.voice.output_level = 1.0;
+        let snapshot = SharedEffectSettings::new(&settings).snapshot().voice;
+        let mut processor = VoiceProcessor::new(sample_rate);
+        let mut input = Vec::new();
+        let mut output = Vec::new();
+        let mut correction = 0.0;
+        let mut phase = 0.0;
+
+        for index in 0..sample_rate * 2 {
+            let frequency = if index < sample_rate { 225.0 } else { 251.0 };
+            phase += TAU * frequency / sample_rate as f32;
+            let sample = 0.2 * phase.sin() + 0.08 * (2.0 * phase).sin();
+            input.push(sample);
+            if input.len() >= 2048 && input.len() % 512 == 0 {
+                correction =
+                    estimate_scale_correction(&input[input.len() - 2048..], sample_rate, 0, 0)
+                        .unwrap_or(correction);
+            }
+            output.push(processor.process(sample, snapshot, correction));
+        }
+
+        for (start, target) in [(24_000, 220.0), (72_000, 246.94)] {
+            let reading = estimate_pitch(&output[start..start + 4096], sample_rate).unwrap();
+            let actual = reading.frequency_hz.unwrap();
+            assert!(
+                (1200.0 * (actual / target).log2()).abs() < 8.0,
+                "target {target} Hz, output {actual} Hz"
+            );
+        }
     }
 
     #[test]
@@ -1420,7 +1502,7 @@ fn build_output<T>(
 where
     T: SizedSample + FromSample<f32>,
 {
-    let mut processor = EffectsProcessor::new(sample_rate);
+    let mut processor = RackProcessor::new(sample_rate);
     let mut voice_processor = VoiceProcessor::new(sample_rate);
     let mut guitar_alignment_delay = AlignmentDelay::default();
     device.build_output_stream(
@@ -1430,12 +1512,12 @@ where
             let voice_settings = settings.voice;
 
             for frame in data.chunks_mut(channels) {
-                let input = consumer.pop().unwrap_or(0.0);
+                let input = sanitize_audio_input(consumer.pop().unwrap_or(0.0));
                 let guitar = processor.process(input, settings);
                 let guitar = guitar_alignment_delay
                     .process(guitar, voice_settings.enabled && voice_settings.autotune);
                 let voice = voice_processor.process(
-                    voice_consumer.pop().unwrap_or(0.0),
+                    sanitize_audio_input(voice_consumer.pop().unwrap_or(0.0)),
                     voice_settings,
                     voice_pitch_state.correction(),
                 );
@@ -1446,6 +1528,14 @@ where
         error_callback,
         None,
     )
+}
+
+fn sanitize_audio_input(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample.clamp(-4.0, 4.0)
+    } else {
+        0.0
+    }
 }
 
 struct AlignmentDelay {
