@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.1] - 2026-12-31
+
+### Correções
+- torna testes de release independentes da versão (`d28e9cb`)
+
 ## [0.2.0] - 2026-12-31
 
 ### Novidades
