@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.0] - 2026-12-31
+
+### Novidades
+- add vocal compression settings and presets (`26f6c6f`)
+
 ## [0.3.0] - 2026-12-31
 
 ### Novidades
