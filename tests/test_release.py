@@ -11,17 +11,29 @@ from unittest.mock import patch
 SOURCE = Path(__file__).resolve().parent.parent
 
 
+def create_fixture(root, version="0.1.0"):
+    for name in (
+        ".gitignore", "VERSION", "CHANGELOG.md", "Cargo.lock", "package.json",
+        "package-lock.json", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
+        "tools/release.py",
+    ):
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SOURCE / name, target)
+    spec = importlib.util.spec_from_file_location("fixture_release", root / "tools/release.py")
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    release.ROOT = root
+    release.update_versions(version)
+    (root / "CHANGELOG.md").write_text("# Changelog\n\n")
+    return release
+
+
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        for name in (
-            ".gitignore", "VERSION", "CHANGELOG.md", "Cargo.lock", "package.json", "package-lock.json",
-            "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json", "tools/release.py",
-        ):
-            target = self.root / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(SOURCE / name, target)
+        create_fixture(self.root)
         self.git("init", "-q")
         self.git("config", "user.name", "Release Test")
         self.git("config", "user.email", "release-test@example.invalid")
@@ -69,6 +81,14 @@ class ReleaseTest(unittest.TestCase):
     def test_breaking_footer_is_a_major_release(self):
         self.git("commit", "--allow-empty", "-qm", "fix: change API", "-m", "BREAKING CHANGE: incompatible")
         self.assertIn("Next: 1.0.0", self.release("--dry-run").stdout)
+
+    def test_release_uses_current_version_after_an_existing_release(self):
+        release = create_fixture(self.root, version="0.2.0")
+        self.assertEqual(release.checked_version(), (0, 2, 0))
+        self.git("add", ".")
+        self.git("commit", "-qm", "chore: update fixture version")
+        self.commit("feat: another feature")
+        self.assertIn("0.2.0 -> Next: 0.3.0", self.release("--dry-run").stdout)
 
     def test_pending_changes_require_message_and_confirmation(self):
         self.commit("fix: repair audio")
@@ -148,14 +168,7 @@ class ReleaseTest(unittest.TestCase):
     def test_first_commit_can_be_previewed_and_released(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in (
-                ".gitignore", "VERSION", "CHANGELOG.md", "Cargo.lock", "package.json",
-                "package-lock.json", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
-                "tools/release.py",
-            ):
-                target = root / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(SOURCE / name, target)
+            create_fixture(root)
 
             def run(*args):
                 return subprocess.run(args, cwd=root, check=True, capture_output=True, text=True).stdout
