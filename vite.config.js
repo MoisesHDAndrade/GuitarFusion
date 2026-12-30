@@ -1,0 +1,16 @@
+import tailwindcss from "@tailwindcss/vite";
+import { readFileSync } from "node:fs";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(readFileSync(new URL("./VERSION", import.meta.url), "utf8").trim()),
+  },
+  clearScreen: false,
+  plugins: [tailwindcss()],
+  server: {
+    host: "127.0.0.1",
+    port: 1420,
+    strictPort: true,
+  },
+});

@@ -1,0 +1,759 @@
+import { invoke } from "@tauri-apps/api/core";
+import { createI18n } from "./i18n.js";
+
+const languageSelect = document.querySelector("#language-select");
+const LANGUAGE_STORAGE_KEY = "guitarfusion.language";
+const i18n = createI18n(document.body, localStorage.getItem(LANGUAGE_STORAGE_KEY));
+const t = i18n.t;
+document.querySelector("#app-version").textContent = `v${__APP_VERSION__}`;
+languageSelect.value = localStorage.getItem(LANGUAGE_STORAGE_KEY) === "en" ? "en" : "pt-BR";
+i18n.apply(languageSelect.value);
+const inputSelect = document.querySelector("#input-device");
+const voiceInputSelect = document.querySelector("#voice-input-device");
+const outputSelect = document.querySelector("#output-device");
+const engineToggle = document.querySelector("#engine-toggle");
+const engineIndicator = document.querySelector("#engine-indicator");
+const engineStatus = document.querySelector("#engine-status");
+const refreshButton = document.querySelector("#refresh-devices");
+const presetName = document.querySelector("#preset-name");
+const savePresetButton = document.querySelector("#save-preset");
+const presetButtons = document.querySelector("#preset-buttons");
+const deviceNote = document.querySelector("#device-note");
+const message = document.querySelector("#message");
+const tunerToggle = document.querySelector("#tuner-toggle");
+const tunerNote = document.querySelector("#tuner-note");
+const tunerFrequency = document.querySelector("#tuner-frequency");
+const tunerCents = document.querySelector("#tuner-cents");
+const tunerStatus = document.querySelector("#tuner-status");
+const tunerNeedle = document.querySelector("#tuner-needle");
+
+const DEFAULT_SETTINGS = {
+  outputLevel: 0.5,
+  bass: 0.5,
+  treble: 0.5,
+  compressor: { enabled: false, thresholdDb: -18, ratio: 4 },
+  overdrive: { enabled: false, drive: 8, tone: 0.55, level: 0.85 },
+  distortion: { enabled: false, drive: 5 },
+  fuzz: { enabled: false, drive: 12, tone: 0.7, level: 0.7 },
+  chorus: { enabled: false, rateHz: 0.8, depth: 0.6, mix: 0.25 },
+  delay: { enabled: false, timeMs: 360, feedback: 0.35, mix: 0.3 },
+  reverb: { enabled: false, room: 0.65, mix: 0.25 },
+  voice: {
+    enabled: false,
+    autotune: false,
+    tuneStrength: 0.8,
+    scaleRoot: 0,
+    scaleMode: 0,
+    inputGain: 1,
+    outputLevel: 0.7,
+    compression: 0.35,
+    chorus: { enabled: false, rateHz: 0.8, depth: 0.4, mix: 0.2 },
+    delay: { enabled: false, timeMs: 280, feedback: 0.22, mix: 0.18 },
+    reverb: { enabled: false, room: 0.55, mix: 0.22 },
+  },
+};
+
+const factoryPreset = (id, name, settings = {}) => ({
+  id: `factory:${id}`,
+  name,
+  settings: normalizeSettings({ ...DEFAULT_SETTINGS, ...settings }),
+});
+
+const BUILTIN_PRESETS = [
+  factoryPreset("clean", "Clean"),
+  factoryPreset("country", "Country", {
+    outputLevel: 0.48,
+    compressor: { enabled: true, thresholdDb: -15, ratio: 2.2 },
+    overdrive: { enabled: true, drive: 3.5, tone: 0.84, level: 0.92 },
+    chorus: { enabled: true, rateHz: 0.45, depth: 0.18, mix: 0.1 },
+    delay: { enabled: true, timeMs: 190, feedback: 0.12, mix: 0.08 },
+    reverb: { enabled: true, room: 0.3, mix: 0.1 },
+  }),
+  factoryPreset("blues", "Blues", {
+    outputLevel: 0.46,
+    compressor: { enabled: true, thresholdDb: -20, ratio: 3 },
+    overdrive: { enabled: true, drive: 5.5, tone: 0.72, level: 0.96 },
+    reverb: { enabled: true, room: 0.38, mix: 0.12 },
+  }),
+  factoryPreset("crunch", "Crunch", {
+    outputLevel: 0.42,
+    compressor: { enabled: true, thresholdDb: -16, ratio: 3 },
+    overdrive: { enabled: true, drive: 9, tone: 0.62, level: 0.82 },
+    distortion: { enabled: true, drive: 7 },
+  }),
+  factoryPreset("classic-rock", "Classic Rock", {
+    outputLevel: 0.4,
+    compressor: { enabled: true, thresholdDb: -19, ratio: 3.5 },
+    overdrive: { enabled: true, drive: 7, tone: 0.7, level: 0.86 },
+    distortion: { enabled: true, drive: 9 },
+    reverb: { enabled: true, room: 0.42, mix: 0.12 },
+  }),
+  factoryPreset("hardcore", "Hardcore", {
+    outputLevel: 0.32,
+    compressor: { enabled: true, thresholdDb: -24, ratio: 5 },
+    overdrive: { enabled: true, drive: 7, tone: 0.62, level: 0.76 },
+    distortion: { enabled: true, drive: 17 },
+    reverb: { enabled: true, room: 0.28, mix: 0.06 },
+  }),
+  factoryPreset("grunge", "Grunge", {
+    outputLevel: 0.35,
+    compressor: { enabled: true, thresholdDb: -22, ratio: 3.5 },
+    overdrive: { enabled: true, drive: 5, tone: 0.62, level: 0.86 },
+    distortion: { enabled: true, drive: 13 },
+    reverb: { enabled: true, room: 0.4, mix: 0.12 },
+  }),
+  factoryPreset("metal", "Metal", {
+    outputLevel: 0.3,
+    compressor: { enabled: true, thresholdDb: -25, ratio: 5.5 },
+    overdrive: { enabled: true, drive: 5, tone: 0.62, level: 0.8 },
+    distortion: { enabled: true, drive: 18 },
+    reverb: { enabled: true, room: 0.32, mix: 0.08 },
+  }),
+  factoryPreset("nu-metal", "Nu Metal", {
+    outputLevel: 0.28,
+    compressor: { enabled: true, thresholdDb: -27, ratio: 7 },
+    overdrive: { enabled: true, drive: 6, tone: 0.58, level: 0.76 },
+    distortion: { enabled: true, drive: 15 },
+    fuzz: { enabled: true, drive: 5, tone: 0.5, level: 0.52 },
+    reverb: { enabled: true, room: 0.25, mix: 0.05 },
+  }),
+  factoryPreset("metalcore", "Metalcore", {
+    outputLevel: 0.28,
+    compressor: { enabled: true, thresholdDb: -25, ratio: 6 },
+    overdrive: { enabled: true, drive: 9, tone: 0.65, level: 0.79 },
+    distortion: { enabled: true, drive: 19 },
+    delay: { enabled: true, timeMs: 135, feedback: 0.08, mix: 0.06 },
+    reverb: { enabled: true, room: 0.34, mix: 0.08 },
+  }),
+  factoryPreset("grungegaze", "Grungegaze", {
+    outputLevel: 0.28,
+    overdrive: { enabled: true, drive: 6, tone: 0.58, level: 0.82 },
+    distortion: { enabled: true, drive: 11 },
+    fuzz: { enabled: true, drive: 7, tone: 0.72, level: 0.58 },
+    chorus: { enabled: true, rateHz: 0.42, depth: 0.76, mix: 0.32 },
+    delay: { enabled: true, timeMs: 390, feedback: 0.46, mix: 0.28 },
+    reverb: { enabled: true, room: 0.84, mix: 0.38 },
+  }),
+  factoryPreset("shoegaze", "Shoegaze", {
+    outputLevel: 0.25,
+    fuzz: { enabled: true, drive: 17, tone: 0.78, level: 0.64 },
+    chorus: { enabled: true, rateHz: 0.3, depth: 0.92, mix: 0.48 },
+    delay: { enabled: true, timeMs: 560, feedback: 0.58, mix: 0.4 },
+    reverb: { enabled: true, room: 0.92, mix: 0.52 },
+  }),
+  factoryPreset("emocore", "Emocore", {
+    outputLevel: 0.34,
+    compressor: { enabled: true, thresholdDb: -20, ratio: 3.5 },
+    overdrive: { enabled: true, drive: 8, tone: 0.62, level: 0.84 },
+    distortion: { enabled: true, drive: 10 },
+    delay: { enabled: true, timeMs: 270, feedback: 0.2, mix: 0.14 },
+    reverb: { enabled: true, room: 0.48, mix: 0.18 },
+  }),
+  factoryPreset("doom", "Doom", {
+    outputLevel: 0.27,
+    fuzz: { enabled: true, drive: 24, tone: 0.5, level: 0.58 },
+    reverb: { enabled: true, room: 0.72, mix: 0.24 },
+  }),
+  factoryPreset("post-rock", "Post-Rock", {
+    outputLevel: 0.4,
+    overdrive: { enabled: true, drive: 3.5, tone: 0.67, level: 0.84 },
+    chorus: { enabled: true, rateHz: 0.38, depth: 0.62, mix: 0.24 },
+    delay: { enabled: true, timeMs: 520, feedback: 0.52, mix: 0.34 },
+    reverb: { enabled: true, room: 0.88, mix: 0.42 },
+  }),
+  factoryPreset("indie", "Indie", {
+    outputLevel: 0.44,
+    compressor: { enabled: true, thresholdDb: -17, ratio: 2.5 },
+    overdrive: { enabled: true, drive: 4, tone: 0.66, level: 0.9 },
+    chorus: { enabled: true, rateHz: 0.72, depth: 0.34, mix: 0.16 },
+    reverb: { enabled: true, room: 0.52, mix: 0.16 },
+  }),
+  factoryPreset("ambient", "Ambient", {
+    outputLevel: 0.42,
+    chorus: { enabled: true, rateHz: 0.5, depth: 0.72, mix: 0.32 },
+    delay: { enabled: true, timeMs: 430, feedback: 0.42, mix: 0.28 },
+    reverb: { enabled: true, room: 0.82, mix: 0.34 },
+  }),
+  factoryPreset("lead", "Lead", {
+    outputLevel: 0.4,
+    compressor: { enabled: true, thresholdDb: -20, ratio: 4.5 },
+    overdrive: { enabled: true, drive: 12, tone: 0.68, level: 0.78 },
+    distortion: { enabled: true, drive: 11 },
+    delay: { enabled: true, timeMs: 280, feedback: 0.25, mix: 0.18 },
+    reverb: { enabled: true, room: 0.48, mix: 0.14 },
+  }),
+  factoryPreset("fuzz", "Fuzz", {
+    outputLevel: 0.38,
+    fuzz: { enabled: true, drive: 18, tone: 0.58, level: 0.72 },
+    reverb: { enabled: true, room: 0.38, mix: 0.1 },
+  }),
+];
+
+const SETTINGS_STORAGE_KEY = "guitarfusion.settings.v1";
+const PRESETS_STORAGE_KEY = "guitarfusion.presets.v1";
+let audioRunning = false;
+let voiceCaptureActive = false;
+let displayedNotice = null;
+let lastTunerReading = null;
+let devicesSnapshot = null;
+let deviceState = "searching";
+let currentSettings = loadSettings();
+let userPresets = loadUserPresets();
+let activePresetId = [...BUILTIN_PRESETS, ...userPresets]
+  .find((preset) => JSON.stringify(normalizeSettings(preset.settings)) === JSON.stringify(currentSettings))?.id ?? null;
+let settingsUpdateTimer;
+let tunerEnabled = false;
+let tunerPollTimer;
+let audioStatusPollTimer;
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function boundedNumber(value, fallback, min, max) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+}
+
+function normalizeSettings(value = {}) {
+  const defaults = DEFAULT_SETTINGS;
+  const readEffect = (name) => value[name] ?? {};
+  const compressor = readEffect("compressor");
+  const overdrive = readEffect("overdrive");
+  const distortion = readEffect("distortion");
+  const fuzz = readEffect("fuzz");
+  const chorus = readEffect("chorus");
+  const delay = readEffect("delay");
+  const reverb = readEffect("reverb");
+  const voice = readEffect("voice");
+  const voiceChorus = voice.chorus ?? {};
+  const voiceDelay = voice.delay ?? {};
+  const voiceReverb = voice.reverb ?? {};
+
+  return {
+    outputLevel: boundedNumber(value.outputLevel, defaults.outputLevel, 0, 1),
+    bass: boundedNumber(value.bass, defaults.bass, 0, 1),
+    treble: boundedNumber(value.treble, defaults.treble, 0, 1),
+    compressor: {
+      enabled: Boolean(compressor.enabled),
+      thresholdDb: boundedNumber(compressor.thresholdDb, defaults.compressor.thresholdDb, -36, 0),
+      ratio: boundedNumber(compressor.ratio, defaults.compressor.ratio, 1, 12),
+    },
+    overdrive: {
+      enabled: Boolean(overdrive.enabled),
+      drive: boundedNumber(overdrive.drive, defaults.overdrive.drive, 1, 30),
+      tone: boundedNumber(overdrive.tone, defaults.overdrive.tone, 0, 1),
+      level: boundedNumber(overdrive.level, defaults.overdrive.level, 0, 2),
+    },
+    distortion: {
+      enabled: Boolean(distortion.enabled),
+      drive: boundedNumber(distortion.drive, defaults.distortion.drive, 1, 20),
+    },
+    fuzz: {
+      enabled: Boolean(fuzz.enabled),
+      drive: boundedNumber(fuzz.drive, defaults.fuzz.drive, 1, 30),
+      tone: boundedNumber(fuzz.tone, defaults.fuzz.tone, 0, 1),
+      level: boundedNumber(fuzz.level, defaults.fuzz.level, 0, 2),
+    },
+    chorus: {
+      enabled: Boolean(chorus.enabled),
+      rateHz: boundedNumber(chorus.rateHz, defaults.chorus.rateHz, 0.1, 4),
+      depth: boundedNumber(chorus.depth, defaults.chorus.depth, 0, 1),
+      mix: boundedNumber(chorus.mix, defaults.chorus.mix, 0, 1),
+    },
+    delay: {
+      enabled: Boolean(delay.enabled),
+      timeMs: boundedNumber(delay.timeMs, defaults.delay.timeMs, 50, 1000),
+      feedback: boundedNumber(delay.feedback, defaults.delay.feedback, 0, 0.85),
+      mix: boundedNumber(delay.mix, defaults.delay.mix, 0, 1),
+    },
+    reverb: {
+      enabled: Boolean(reverb.enabled),
+      room: boundedNumber(reverb.room, defaults.reverb.room, 0.1, 0.95),
+      mix: boundedNumber(reverb.mix, defaults.reverb.mix, 0, 1),
+    },
+    voice: {
+      enabled: Boolean(voice.enabled),
+      autotune: Boolean(voice.autotune),
+      tuneStrength: boundedNumber(voice.tuneStrength, defaults.voice.tuneStrength, 0, 1),
+      scaleRoot: boundedNumber(voice.scaleRoot, defaults.voice.scaleRoot, 0, 11),
+      scaleMode: boundedNumber(voice.scaleMode, defaults.voice.scaleMode, 0, 2),
+      inputGain: boundedNumber(voice.inputGain, defaults.voice.inputGain, 0, 4),
+      outputLevel: boundedNumber(voice.outputLevel, defaults.voice.outputLevel, 0, 1),
+      compression: boundedNumber(voice.compression, defaults.voice.compression, 0, 1),
+      chorus: {
+        enabled: Boolean(voiceChorus.enabled),
+        rateHz: boundedNumber(voiceChorus.rateHz, defaults.voice.chorus.rateHz, 0.1, 4),
+        depth: boundedNumber(voiceChorus.depth, defaults.voice.chorus.depth, 0, 1),
+        mix: boundedNumber(voiceChorus.mix, defaults.voice.chorus.mix, 0, 1),
+      },
+      delay: {
+        enabled: Boolean(voiceDelay.enabled),
+        timeMs: boundedNumber(voiceDelay.timeMs, defaults.voice.delay.timeMs, 50, 1000),
+        feedback: boundedNumber(voiceDelay.feedback, defaults.voice.delay.feedback, 0, 0.85),
+        mix: boundedNumber(voiceDelay.mix, defaults.voice.delay.mix, 0, 1),
+      },
+      reverb: {
+        enabled: Boolean(voiceReverb.enabled),
+        room: boundedNumber(voiceReverb.room, defaults.voice.reverb.room, 0.1, 0.95),
+        mix: boundedNumber(voiceReverb.mix, defaults.voice.reverb.mix, 0, 1),
+      },
+    },
+  };
+}
+
+function loadSettings() {
+  try {
+    const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    return saved ? normalizeSettings(JSON.parse(saved)) : clone(DEFAULT_SETTINGS);
+  } catch {
+    return clone(DEFAULT_SETTINGS);
+  }
+}
+
+function loadUserPresets() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PRESETS_STORAGE_KEY) ?? "[]");
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter((preset) => typeof preset.name === "string" && preset.settings)
+      .map((preset) => ({
+        id: `user:${preset.name.toLocaleLowerCase()}`,
+        name: preset.name.slice(0, 24),
+        settings: normalizeSettings(preset.settings),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function setMessage(text, isError = false) {
+  displayedNotice = null;
+  message.textContent = text;
+  message.classList.toggle("hidden", !text);
+  message.classList.toggle("border-warning", isError);
+  message.classList.toggle("bg-warning/5", isError);
+  message.classList.toggle("text-[#ffd0c8]", isError);
+}
+
+function setNotice(key, isError = false, params = {}) {
+  setMessage(t(key, params), isError);
+  displayedNotice = { key, isError, params };
+}
+
+function setError(error) {
+  setMessage(i18n.error(error), true);
+  displayedNotice = { error: String(error), isError: true };
+}
+
+function renderEngineLabels() {
+  engineStatus.textContent = t(audioRunning ? "engineOn" : "engineOff");
+  const action = t(audioRunning ? "stopAudio" : "startAudio");
+  engineToggle.querySelector("span:last-child").textContent = action;
+  engineToggle.title = action;
+  engineToggle.setAttribute("aria-label", action);
+}
+
+function updateEngineState(running) {
+  audioRunning = running;
+  engineIndicator.dataset.state = running ? "running" : "stopped";
+  renderEngineLabels();
+  inputSelect.disabled = running;
+  voiceInputSelect.disabled = running;
+  document.querySelector("#voice-enabled").disabled = running;
+  outputSelect.disabled = running;
+  refreshButton.disabled = running;
+  tunerToggle.disabled = !running;
+  document.querySelectorAll(".effect-card").forEach((effect) => {
+    effect.classList.toggle("is-live", running && currentSettings[effect.dataset.effectCard].enabled);
+  });
+}
+
+function getSetting(path) {
+  return path.split(".").reduce((value, key) => value[key], currentSettings);
+}
+
+function setSetting(path, value) {
+  const keys = path.split(".");
+  const property = keys.pop();
+  const target = keys.reduce((object, key) => object[key], currentSettings);
+  target[property] = value;
+}
+
+function formatControlValue(control, value) {
+  const unit = control.dataset.unit ?? "";
+  if (unit === "x" || unit.trim() === "Hz") return `${Number(value).toFixed(1)}${unit}`;
+  return `${Math.round(Number(value))}${unit}`;
+}
+
+function syncControlsFromSettings() {
+  for (const control of document.querySelectorAll("[data-setting]")) {
+    const value = getSetting(control.dataset.setting);
+    if (control.type === "checkbox") {
+      control.checked = Boolean(value);
+      continue;
+    }
+
+    const scale = Number(control.dataset.scale ?? 1);
+    control.value = String(Number(value) / scale);
+    const output = document.querySelector(`#${control.id}-value`);
+    if (output) output.value = formatControlValue(control, Number(control.value));
+  }
+
+  document.querySelectorAll("[data-effect-card]").forEach((card) => {
+    const enabled = currentSettings[card.dataset.effectCard].enabled;
+    card.classList.toggle("is-bypassed", !enabled);
+    card.classList.toggle("is-live", audioRunning && enabled);
+  });
+}
+
+function persistCurrentSettings() {
+  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(currentSettings));
+}
+
+function sendSettingsToAudio() {
+  clearTimeout(settingsUpdateTimer);
+  settingsUpdateTimer = setTimeout(() => {
+    invoke("set_effect_settings", { settings: currentSettings }).catch((error) => {
+      setError(error);
+    });
+  }, 20);
+}
+
+function renderPresetButtons() {
+  presetButtons.replaceChildren();
+  for (const preset of [...BUILTIN_PRESETS, ...userPresets]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "preset-button";
+    button.textContent = preset.name;
+    button.classList.toggle("is-active", preset.id === activePresetId);
+    button.addEventListener("click", () => applyPreset(preset));
+    presetButtons.append(button);
+  }
+}
+
+function applyPreset(preset) {
+  if (audioRunning && preset.settings.voice.enabled && !voiceCaptureActive) {
+    setNotice("stopForVoice", true);
+    return;
+  }
+  currentSettings = normalizeSettings(clone(preset.settings));
+  activePresetId = preset.id;
+  syncControlsFromSettings();
+  renderPresetButtons();
+  persistCurrentSettings();
+  sendSettingsToAudio();
+  setNotice("presetLoaded", false, { name: preset.name });
+}
+
+function savePreset() {
+  const name = presetName.value.trim();
+  if (!name) {
+    setNotice("namePreset", true);
+    presetName.focus();
+    return;
+  }
+
+  const normalizedName = name.toLocaleLowerCase();
+  const preset = {
+    id: `user:${normalizedName}`,
+    name: name.slice(0, 24),
+    settings: normalizeSettings(clone(currentSettings)),
+  };
+  userPresets = userPresets.filter((item) => item.id !== preset.id);
+  userPresets.push(preset);
+  localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(userPresets));
+  activePresetId = preset.id;
+  renderPresetButtons();
+  presetName.value = "";
+  setNotice("presetSaved", false, { name: preset.name });
+}
+
+function updateSettingsFromControls(event) {
+  const control = event.currentTarget;
+  let value;
+  if (control.type === "checkbox") {
+    value = control.checked;
+  } else {
+    value = Number(control.value) * Number(control.dataset.scale ?? 1);
+    const output = document.querySelector(`#${control.id}-value`);
+    if (output) output.value = formatControlValue(control, Number(control.value));
+  }
+
+  setSetting(control.dataset.setting, value);
+  activePresetId = null;
+  syncControlsFromSettings();
+  renderPresetButtons();
+  persistCurrentSettings();
+  sendSettingsToAudio();
+  setMessage("");
+}
+
+function fillSelect(select, devices, emptyLabel) {
+  const previousValue = select.selectedOptions[0]?.dataset.deviceId
+    ? select.value
+    : localStorage.getItem(`guitarfusion-device-${select.id}`);
+  select.replaceChildren();
+
+  if (!devices.length) {
+    const option = new Option(emptyLabel, "");
+    option.disabled = true;
+    option.selected = true;
+    select.add(option);
+    return;
+  }
+
+  for (const device of devices) {
+    const value = device.channel == null ? device.id : `${device.id}::${device.channel}`;
+    const name = i18n.deviceName(device.name) + (device.isDefault ? ` (${t("defaultDevice")})` : "");
+    const option = new Option(name, value);
+    option.dataset.deviceId = device.id;
+    if (device.channel != null) option.dataset.channel = String(device.channel);
+    select.add(option);
+  }
+
+  if ([...select.options].some((option) => option.value === previousValue)) {
+    select.value = previousValue;
+  } else {
+    const defaultDevice = devices.find((device) => device.isDefault);
+    if (defaultDevice) {
+      select.value = defaultDevice.channel == null
+        ? defaultDevice.id
+        : `${defaultDevice.id}::${defaultDevice.channel}`;
+    }
+  }
+}
+
+function renderTunerReading(reading) {
+  lastTunerReading = reading;
+  const hasPitch = reading?.note && reading.frequencyHz != null && reading.cents != null;
+  if (!hasPitch) {
+    tunerNote.textContent = "--";
+    tunerFrequency.textContent = "--.- Hz";
+    tunerCents.textContent = "-- cents";
+    tunerStatus.textContent = t(audioRunning ? "playString" : "startAudioHint");
+    tunerStatus.dataset.state = "idle";
+    tunerNeedle.style.left = "50%";
+    return;
+  }
+
+  const cents = reading.cents;
+  const roundedCents = Math.round(cents);
+  const state = Math.abs(cents) <= 5 ? "in-tune" : cents < 0 ? "flat" : "sharp";
+  tunerNote.textContent = reading.note;
+  tunerFrequency.textContent = `${reading.frequencyHz.toFixed(1)} Hz`;
+  tunerCents.textContent = `${roundedCents > 0 ? "+" : ""}${roundedCents} cents`;
+  tunerStatus.textContent = t(state === "in-tune" ? "inTune" : state === "flat" ? "flat" : "sharp");
+  tunerStatus.dataset.state = state;
+  tunerNeedle.style.left = `${Math.min(100, Math.max(0, cents + 50))}%`;
+}
+
+async function pollTuner() {
+  if (!tunerEnabled || !audioRunning) return;
+  try {
+    renderTunerReading(await invoke("get_tuner_reading"));
+  } catch (error) {
+    setError(error);
+    return;
+  }
+  tunerPollTimer = setTimeout(pollTuner, 100);
+}
+
+async function toggleTuner() {
+  const enabled = !tunerEnabled;
+  tunerToggle.disabled = true;
+  try {
+    await invoke("set_tuner_enabled", { enabled });
+    tunerEnabled = enabled;
+    tunerToggle.setAttribute("aria-pressed", String(enabled));
+    tunerToggle.querySelector("span:last-child").textContent = t(enabled ? "tunerOn" : "tunerOff");
+    tunerToggle.disabled = !audioRunning;
+    clearTimeout(tunerPollTimer);
+    if (enabled) {
+      renderTunerReading(null);
+      pollTuner();
+    } else {
+      renderTunerReading(null);
+    }
+  } catch (error) {
+    setError(error);
+    tunerToggle.disabled = !audioRunning;
+  }
+}
+
+async function refreshDevices() {
+  refreshButton.disabled = true;
+  engineToggle.disabled = true;
+  deviceState = "searching";
+  deviceNote.textContent = t("searching");
+  setMessage("");
+
+  try {
+    const devices = await invoke("list_audio_devices");
+    devicesSnapshot = devices;
+    deviceState = "ready";
+    renderDeviceLabels();
+    inputSelect.disabled = audioRunning || devices.inputs.length === 0;
+    voiceInputSelect.disabled = audioRunning || devices.inputs.length === 0;
+    document.querySelector("#voice-enabled").disabled = audioRunning || devices.inputs.length === 0;
+    outputSelect.disabled = audioRunning || devices.outputs.length === 0;
+    engineToggle.disabled = !audioRunning && (!devices.inputs.length || !devices.outputs.length);
+
+    const inputCount = devices.inputs.length;
+    const outputCount = devices.outputs.length;
+    if (!inputCount || !outputCount) {
+      setNotice("connectDevices", true);
+    }
+  } catch (error) {
+    deviceState = "failed";
+    devicesSnapshot = null;
+    renderDeviceLabels();
+    engineToggle.disabled = !audioRunning;
+    setError(error);
+  } finally {
+    refreshButton.disabled = audioRunning;
+  }
+}
+
+async function toggleAudio() {
+  setMessage("");
+  engineToggle.disabled = true;
+
+  try {
+    if (audioRunning) {
+      if (tunerEnabled) await invoke("set_tuner_enabled", { enabled: false });
+      await invoke("stop_audio");
+      clearTimeout(audioStatusPollTimer);
+      voiceCaptureActive = false;
+      tunerEnabled = false;
+      tunerToggle.setAttribute("aria-pressed", "false");
+      tunerToggle.querySelector("span:last-child").textContent = t("tunerOff");
+      clearTimeout(tunerPollTimer);
+      renderTunerReading(null);
+      updateEngineState(false);
+      engineToggle.disabled = false;
+    } else {
+      const voiceSelection = voiceInputSelect.selectedOptions[0];
+      if (currentSettings.voice.enabled && !voiceSelection?.dataset.deviceId) {
+        setNotice("selectMicrophone", true);
+        engineToggle.disabled = false;
+        return;
+      }
+      await invoke("start_audio", {
+        inputId: inputSelect.selectedOptions[0]?.dataset.deviceId ?? inputSelect.value,
+        inputChannel: Number(inputSelect.selectedOptions[0]?.dataset.channel ?? 0),
+        voiceInputId: currentSettings.voice.enabled ? voiceSelection.dataset.deviceId : null,
+        voiceInputChannel: Number(voiceSelection?.dataset.channel ?? 0),
+        outputId: outputSelect.value,
+        settings: currentSettings,
+      });
+      voiceCaptureActive = currentSettings.voice.enabled;
+      updateEngineState(true);
+      engineToggle.disabled = false;
+      pollAudioStatus();
+    }
+  } catch (error) {
+    setError(error);
+    engineToggle.disabled = false;
+  }
+}
+
+async function pollAudioStatus() {
+  if (!audioRunning) return;
+  try {
+    const status = await invoke("get_audio_status");
+    if (!audioRunning) return;
+    if (!status.running) {
+      voiceCaptureActive = false;
+      tunerEnabled = false;
+      clearTimeout(tunerPollTimer);
+      tunerToggle.setAttribute("aria-pressed", "false");
+      tunerToggle.querySelector("span:last-child").textContent = t("tunerOff");
+      updateEngineState(false);
+      renderTunerReading(null);
+      await refreshDevices();
+      if (status.error) setError(status.error);
+      else setNotice("engineStopped", true);
+      return;
+    }
+  } catch (error) {
+    setError(error);
+  }
+  if (audioRunning) audioStatusPollTimer = setTimeout(pollAudioStatus, 1000);
+}
+
+function renderDeviceLabels() {
+  if (deviceState === "searching") {
+    deviceNote.textContent = t("searching");
+  } else if (deviceState === "failed") {
+    for (const select of [inputSelect, voiceInputSelect, outputSelect]) {
+      select.replaceChildren(new Option(t("devicesFailed"), ""));
+    }
+    deviceNote.textContent = t("audioUnavailable");
+  } else {
+    fillSelect(inputSelect, devicesSnapshot.inputs, t("noInputs"));
+    fillSelect(voiceInputSelect, devicesSnapshot.inputs, t("noMicrophones"));
+    fillSelect(outputSelect, devicesSnapshot.outputs, t("noOutputs"));
+    deviceNote.textContent = i18n.deviceCount(devicesSnapshot.inputs.length, devicesSnapshot.outputs.length);
+  }
+}
+
+languageSelect.addEventListener("change", () => {
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, languageSelect.value);
+  i18n.apply(languageSelect.value);
+  renderEngineLabels();
+  tunerToggle.querySelector("span:last-child").textContent = t(tunerEnabled ? "tunerOn" : "tunerOff");
+  renderTunerReading(lastTunerReading);
+  renderDeviceLabels();
+  if (displayedNotice?.key) setNotice(displayedNotice.key, displayedNotice.isError, displayedNotice.params);
+  else if (displayedNotice?.error) setError(displayedNotice.error);
+});
+
+refreshButton.addEventListener("click", refreshDevices);
+engineToggle.addEventListener("click", toggleAudio);
+tunerToggle.addEventListener("click", toggleTuner);
+savePresetButton.addEventListener("click", savePreset);
+[inputSelect, voiceInputSelect, outputSelect].forEach((select) => {
+  select.addEventListener("change", () => {
+    localStorage.setItem(`guitarfusion-device-${select.id}`, select.value);
+  });
+});
+presetName.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") savePreset();
+});
+document.querySelectorAll("[data-setting]").forEach((control) => {
+  const eventName = control.type === "checkbox" || control.tagName === "SELECT" ? "change" : "input";
+  control.addEventListener(eventName, updateSettingsFromControls);
+});
+
+syncControlsFromSettings();
+renderPresetButtons();
+renderEngineLabels();
+tunerToggle.querySelector("span:last-child").textContent = t("tunerOff");
+renderTunerReading(null);
+for (const control of document.querySelectorAll("[data-setting]:not([type=checkbox])")) {
+  const output = document.querySelector(`#${control.id}-value`);
+  if (output) output.value = formatControlValue(control, Number(control.value));
+}
+
+async function initializeAudio() {
+  let startupError;
+  try {
+    const status = await invoke("get_audio_status");
+    voiceCaptureActive = status.voiceCaptureActive;
+    tunerEnabled = status.tunerEnabled;
+    updateEngineState(status.running);
+    tunerToggle.setAttribute("aria-pressed", String(tunerEnabled));
+    tunerToggle.querySelector("span:last-child").textContent = t(tunerEnabled ? "tunerOn" : "tunerOff");
+    if (tunerEnabled) pollTuner();
+    startupError = status.error;
+  } catch (error) {
+    startupError = String(error);
+  }
+  await refreshDevices();
+  if (startupError) setError(startupError);
+  if (audioRunning) pollAudioStatus();
+}
+
+initializeAudio();

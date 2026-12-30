@@ -1,0 +1,40 @@
+name: Commit messages
+
+on:
+  pull_request:
+  push:
+    branches: [main, master, development]
+
+jobs:
+  conventional-commits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate commit subjects
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            range="$BASE_SHA..$HEAD_SHA"
+          elif [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+            range="$HEAD_SHA"
+          else
+            range="$BEFORE_SHA..$HEAD_SHA"
+          fi
+          git log --no-merges --format=%s "$range" > /tmp/commit-subjects
+          pattern='^(major|feat|fix|perf|refactor|revert|docs|style|test|build|ci|chore)(\([a-z0-9._/-]+\))?!?: .{3,}$'
+          status=0
+          while IFS= read -r subject; do
+            case "$subject" in Merge*|Revert\ *|fixup!*|squash!*) continue ;; esac
+            if ! [[ "$subject" =~ $pattern ]]; then
+              echo "::error::Invalid commit message: $subject"
+              status=1
+            fi
+          done < /tmp/commit-subjects
+          exit "$status"

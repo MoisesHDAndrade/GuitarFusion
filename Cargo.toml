@@ -1,0 +1,19 @@
+[workspace]
+members = ["src-tauri"]
+default-members = ["src-tauri"]
+resolver = "2"
+
+[patch.crates-io]
+micromath = { path = "vendor/micromath" }
+
+[profile.dev.package.guitarfusion]
+opt-level = 2
+
+[profile.dev.package.pitch_shift]
+opt-level = 2
+
+[profile.dev.package.microfft]
+opt-level = 2
+
+[profile.dev.package.micromath]
+opt-level = 2

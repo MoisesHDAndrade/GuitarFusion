@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+subject=$(head -n1 "$1")
+pattern='^(major|feat|fix|perf|refactor|revert|docs|style|test|build|ci|chore)(\([a-z0-9._/-]+\))?!?: .{3,}$'
+case "$subject" in
+  Merge*|Revert\ *|fixup!*|squash!*) exit 0 ;;
+esac
+if ! [[ "$subject" =~ $pattern ]]; then
+  echo "Invalid commit message: $subject" >&2
+  echo "Expected: type(scope): description (Conventional Commits)" >&2
+  exit 1
+fi

@@ -1,0 +1,17 @@
+[package]
+name = "guitarfusion"
+version = "0.1.0"
+description = "Open-source real-time guitar effects for desktop"
+authors = ["GuitarFusion contributors"]
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+cpal = "0.18.2"
+pitch_shift = "2.1.0"
+rtrb = "0.3.2"
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }

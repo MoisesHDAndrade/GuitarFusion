@@ -1,0 +1,47 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    name: Build on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check release versions and tests
+        if: runner.os == 'Linux'
+        run: |
+          python3 tools/release.py --check
+          python3 -m unittest discover -s tests
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux audio and windowing dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libssl-dev libxdo-dev \
+            libasound2-dev libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Test translations
+        run: npm test
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build
+        run: cargo build --release --locked

@@ -1,0 +1,1399 @@
+use serde::{Deserialize, Serialize};
+use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EffectSettings {
+    pub output_level: f32,
+    pub bass: f32,
+    pub treble: f32,
+    pub compressor: CompressorSettings,
+    pub overdrive: OverdriveSettings,
+    pub distortion: DistortionSettings,
+    pub fuzz: FuzzSettings,
+    pub voice: VoiceSettings,
+    pub chorus: ChorusSettings,
+    pub delay: DelaySettings,
+    pub reverb: ReverbSettings,
+}
+
+impl Default for EffectSettings {
+    fn default() -> Self {
+        Self {
+            output_level: 0.5,
+            bass: 0.5,
+            treble: 0.5,
+            compressor: CompressorSettings::default(),
+            overdrive: OverdriveSettings::default(),
+            distortion: DistortionSettings::default(),
+            fuzz: FuzzSettings::default(),
+            voice: VoiceSettings::default(),
+            chorus: ChorusSettings::default(),
+            delay: DelaySettings::default(),
+            reverb: ReverbSettings::default(),
+        }
+    }
+}
+
+impl EffectSettings {
+    pub fn normalized(mut self) -> Result<Self, String> {
+        let values = [
+            self.output_level,
+            self.bass,
+            self.treble,
+            self.compressor.threshold_db,
+            self.compressor.ratio,
+            self.overdrive.drive,
+            self.overdrive.tone,
+            self.overdrive.level,
+            self.distortion.drive,
+            self.fuzz.drive,
+            self.fuzz.tone,
+            self.fuzz.level,
+            self.voice.tune_strength,
+            self.voice.scale_root as f32,
+            self.voice.scale_mode as f32,
+            self.voice.input_gain,
+            self.voice.output_level,
+            self.voice.compression,
+            self.voice.chorus.rate_hz,
+            self.voice.chorus.depth,
+            self.voice.chorus.mix,
+            self.voice.delay.time_ms,
+            self.voice.delay.feedback,
+            self.voice.delay.mix,
+            self.voice.reverb.room,
+            self.voice.reverb.mix,
+            self.chorus.rate_hz,
+            self.chorus.depth,
+            self.chorus.mix,
+            self.delay.time_ms,
+            self.delay.feedback,
+            self.delay.mix,
+            self.reverb.room,
+            self.reverb.mix,
+        ];
+        if values.iter().any(|value| !value.is_finite()) {
+            return Err("Effect parameters must be finite numbers".to_owned());
+        }
+
+        self.output_level = self.output_level.clamp(0.0, 1.0);
+        self.bass = self.bass.clamp(0.0, 1.0);
+        self.treble = self.treble.clamp(0.0, 1.0);
+        self.compressor.threshold_db = self.compressor.threshold_db.clamp(-36.0, 0.0);
+        self.compressor.ratio = self.compressor.ratio.clamp(1.0, 12.0);
+        self.overdrive.drive = self.overdrive.drive.clamp(1.0, 30.0);
+        self.overdrive.tone = self.overdrive.tone.clamp(0.0, 1.0);
+        self.overdrive.level = self.overdrive.level.clamp(0.0, 2.0);
+        self.distortion.drive = self.distortion.drive.clamp(1.0, 20.0);
+        self.fuzz.drive = self.fuzz.drive.clamp(1.0, 30.0);
+        self.fuzz.tone = self.fuzz.tone.clamp(0.0, 1.0);
+        self.fuzz.level = self.fuzz.level.clamp(0.0, 2.0);
+        self.voice.tune_strength = self.voice.tune_strength.clamp(0.0, 1.0);
+        self.voice.scale_root = self.voice.scale_root.min(11);
+        self.voice.scale_mode = self.voice.scale_mode.min(2);
+        self.voice.input_gain = self.voice.input_gain.clamp(0.0, 4.0);
+        self.voice.output_level = self.voice.output_level.clamp(0.0, 1.0);
+        self.voice.compression = self.voice.compression.clamp(0.0, 1.0);
+        self.voice.chorus.rate_hz = self.voice.chorus.rate_hz.clamp(0.1, 4.0);
+        self.voice.chorus.depth = self.voice.chorus.depth.clamp(0.0, 1.0);
+        self.voice.chorus.mix = self.voice.chorus.mix.clamp(0.0, 1.0);
+        self.voice.delay.time_ms = self.voice.delay.time_ms.clamp(50.0, 1000.0);
+        self.voice.delay.feedback = self.voice.delay.feedback.clamp(0.0, 0.85);
+        self.voice.delay.mix = self.voice.delay.mix.clamp(0.0, 1.0);
+        self.voice.reverb.room = self.voice.reverb.room.clamp(0.1, 0.95);
+        self.voice.reverb.mix = self.voice.reverb.mix.clamp(0.0, 1.0);
+        self.chorus.rate_hz = self.chorus.rate_hz.clamp(0.1, 4.0);
+        self.chorus.depth = self.chorus.depth.clamp(0.0, 1.0);
+        self.chorus.mix = self.chorus.mix.clamp(0.0, 1.0);
+        self.delay.time_ms = self.delay.time_ms.clamp(50.0, 1000.0);
+        self.delay.feedback = self.delay.feedback.clamp(0.0, 0.85);
+        self.delay.mix = self.delay.mix.clamp(0.0, 1.0);
+        self.reverb.room = self.reverb.room.clamp(0.1, 0.95);
+        self.reverb.mix = self.reverb.mix.clamp(0.0, 1.0);
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CompressorSettings {
+    pub enabled: bool,
+    pub threshold_db: f32,
+    pub ratio: f32,
+}
+
+impl Default for CompressorSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            threshold_db: -18.0,
+            ratio: 4.0,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OverdriveSettings {
+    pub enabled: bool,
+    pub drive: f32,
+    pub tone: f32,
+    pub level: f32,
+}
+
+impl Default for OverdriveSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            drive: 8.0,
+            tone: 0.55,
+            level: 0.85,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DistortionSettings {
+    pub enabled: bool,
+    pub drive: f32,
+}
+
+impl Default for DistortionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            drive: 5.0,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FuzzSettings {
+    pub enabled: bool,
+    pub drive: f32,
+    pub tone: f32,
+    pub level: f32,
+}
+
+impl Default for FuzzSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            drive: 12.0,
+            tone: 0.7,
+            level: 0.7,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VoiceSettings {
+    pub enabled: bool,
+    pub autotune: bool,
+    pub tune_strength: f32,
+    pub scale_root: u8,
+    pub scale_mode: u8,
+    pub input_gain: f32,
+    pub output_level: f32,
+    pub compression: f32,
+    pub chorus: ChorusSettings,
+    pub delay: DelaySettings,
+    pub reverb: ReverbSettings,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            autotune: false,
+            tune_strength: 0.8,
+            scale_root: 0,
+            scale_mode: 0,
+            input_gain: 1.0,
+            output_level: 0.7,
+            compression: 0.35,
+            chorus: ChorusSettings::default(),
+            delay: DelaySettings::default(),
+            reverb: ReverbSettings::default(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ChorusSettings {
+    pub enabled: bool,
+    pub rate_hz: f32,
+    pub depth: f32,
+    pub mix: f32,
+}
+
+impl Default for ChorusSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            rate_hz: 0.8,
+            depth: 0.6,
+            mix: 0.25,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DelaySettings {
+    pub enabled: bool,
+    pub time_ms: f32,
+    pub feedback: f32,
+    pub mix: f32,
+}
+
+impl Default for DelaySettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            time_ms: 360.0,
+            feedback: 0.35,
+            mix: 0.3,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReverbSettings {
+    pub enabled: bool,
+    pub room: f32,
+    pub mix: f32,
+}
+
+impl Default for ReverbSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            room: 0.65,
+            mix: 0.25,
+        }
+    }
+}
+
+pub struct SharedEffectSettings {
+    output_level: AtomicU32,
+    bass: AtomicU32,
+    treble: AtomicU32,
+    compressor_enabled: AtomicBool,
+    compressor_threshold_db: AtomicU32,
+    compressor_ratio: AtomicU32,
+    overdrive_enabled: AtomicBool,
+    overdrive_drive: AtomicU32,
+    overdrive_tone: AtomicU32,
+    overdrive_level: AtomicU32,
+    distortion_enabled: AtomicBool,
+    distortion_drive: AtomicU32,
+    fuzz_enabled: AtomicBool,
+    fuzz_drive: AtomicU32,
+    fuzz_tone: AtomicU32,
+    fuzz_level: AtomicU32,
+    chorus_enabled: AtomicBool,
+    chorus_rate_hz: AtomicU32,
+    chorus_depth: AtomicU32,
+    chorus_mix: AtomicU32,
+    delay_enabled: AtomicBool,
+    delay_time_ms: AtomicU32,
+    delay_feedback: AtomicU32,
+    delay_mix: AtomicU32,
+    reverb_enabled: AtomicBool,
+    reverb_room: AtomicU32,
+    reverb_mix: AtomicU32,
+    voice: SharedVoiceSettings,
+}
+
+struct SharedVoiceSettings {
+    enabled: AtomicBool,
+    autotune: AtomicBool,
+    tune_strength: AtomicU32,
+    input_gain: AtomicU32,
+    output_level: AtomicU32,
+    compression: AtomicU32,
+    chorus_enabled: AtomicBool,
+    chorus_rate_hz: AtomicU32,
+    chorus_depth: AtomicU32,
+    chorus_mix: AtomicU32,
+    delay_enabled: AtomicBool,
+    delay_time_ms: AtomicU32,
+    delay_feedback: AtomicU32,
+    delay_mix: AtomicU32,
+    reverb_enabled: AtomicBool,
+    reverb_room: AtomicU32,
+    reverb_mix: AtomicU32,
+}
+
+#[derive(Clone, Copy)]
+pub struct VoiceEffectSnapshot {
+    pub enabled: bool,
+    pub autotune: bool,
+    pub tune_strength: f32,
+    pub input_gain: f32,
+    pub output_level: f32,
+    pub compression: f32,
+    pub chorus_enabled: bool,
+    pub chorus_rate_hz: f32,
+    pub chorus_depth: f32,
+    pub chorus_mix: f32,
+    pub delay_enabled: bool,
+    pub delay_time_ms: f32,
+    pub delay_feedback: f32,
+    pub delay_mix: f32,
+    pub reverb_enabled: bool,
+    pub reverb_room: f32,
+    pub reverb_mix: f32,
+}
+
+impl SharedVoiceSettings {
+    fn new() -> Self {
+        Self {
+            enabled: AtomicBool::new(false),
+            autotune: AtomicBool::new(false),
+            tune_strength: AtomicU32::new(0),
+            input_gain: AtomicU32::new(0),
+            output_level: AtomicU32::new(0),
+            compression: AtomicU32::new(0),
+            chorus_enabled: AtomicBool::new(false),
+            chorus_rate_hz: AtomicU32::new(0),
+            chorus_depth: AtomicU32::new(0),
+            chorus_mix: AtomicU32::new(0),
+            delay_enabled: AtomicBool::new(false),
+            delay_time_ms: AtomicU32::new(0),
+            delay_feedback: AtomicU32::new(0),
+            delay_mix: AtomicU32::new(0),
+            reverb_enabled: AtomicBool::new(false),
+            reverb_room: AtomicU32::new(0),
+            reverb_mix: AtomicU32::new(0),
+        }
+    }
+
+    fn store(&self, settings: &VoiceSettings) {
+        self.enabled.store(settings.enabled, Ordering::Relaxed);
+        self.autotune.store(settings.autotune, Ordering::Relaxed);
+        self.tune_strength
+            .store(settings.tune_strength.to_bits(), Ordering::Relaxed);
+        self.input_gain
+            .store(settings.input_gain.to_bits(), Ordering::Relaxed);
+        self.output_level
+            .store(settings.output_level.to_bits(), Ordering::Relaxed);
+        self.compression
+            .store(settings.compression.to_bits(), Ordering::Relaxed);
+        self.chorus_enabled
+            .store(settings.chorus.enabled, Ordering::Relaxed);
+        self.chorus_rate_hz
+            .store(settings.chorus.rate_hz.to_bits(), Ordering::Relaxed);
+        self.chorus_depth
+            .store(settings.chorus.depth.to_bits(), Ordering::Relaxed);
+        self.chorus_mix
+            .store(settings.chorus.mix.to_bits(), Ordering::Relaxed);
+        self.delay_enabled
+            .store(settings.delay.enabled, Ordering::Relaxed);
+        self.delay_time_ms
+            .store(settings.delay.time_ms.to_bits(), Ordering::Relaxed);
+        self.delay_feedback
+            .store(settings.delay.feedback.to_bits(), Ordering::Relaxed);
+        self.delay_mix
+            .store(settings.delay.mix.to_bits(), Ordering::Relaxed);
+        self.reverb_enabled
+            .store(settings.reverb.enabled, Ordering::Relaxed);
+        self.reverb_room
+            .store(settings.reverb.room.to_bits(), Ordering::Relaxed);
+        self.reverb_mix
+            .store(settings.reverb.mix.to_bits(), Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> VoiceEffectSnapshot {
+        VoiceEffectSnapshot {
+            enabled: self.enabled.load(Ordering::Relaxed),
+            autotune: self.autotune.load(Ordering::Relaxed),
+            tune_strength: load_float(&self.tune_strength),
+            input_gain: load_float(&self.input_gain),
+            output_level: load_float(&self.output_level),
+            compression: load_float(&self.compression),
+            chorus_enabled: self.chorus_enabled.load(Ordering::Relaxed),
+            chorus_rate_hz: load_float(&self.chorus_rate_hz),
+            chorus_depth: load_float(&self.chorus_depth),
+            chorus_mix: load_float(&self.chorus_mix),
+            delay_enabled: self.delay_enabled.load(Ordering::Relaxed),
+            delay_time_ms: load_float(&self.delay_time_ms),
+            delay_feedback: load_float(&self.delay_feedback),
+            delay_mix: load_float(&self.delay_mix),
+            reverb_enabled: self.reverb_enabled.load(Ordering::Relaxed),
+            reverb_room: load_float(&self.reverb_room),
+            reverb_mix: load_float(&self.reverb_mix),
+        }
+    }
+}
+
+impl SharedEffectSettings {
+    pub fn new(settings: &EffectSettings) -> Self {
+        let shared = Self {
+            output_level: AtomicU32::new(0),
+            bass: AtomicU32::new(0),
+            treble: AtomicU32::new(0),
+            compressor_enabled: AtomicBool::new(false),
+            compressor_threshold_db: AtomicU32::new(0),
+            compressor_ratio: AtomicU32::new(0),
+            overdrive_enabled: AtomicBool::new(false),
+            overdrive_drive: AtomicU32::new(0),
+            overdrive_tone: AtomicU32::new(0),
+            overdrive_level: AtomicU32::new(0),
+            distortion_enabled: AtomicBool::new(false),
+            distortion_drive: AtomicU32::new(0),
+            fuzz_enabled: AtomicBool::new(false),
+            fuzz_drive: AtomicU32::new(0),
+            fuzz_tone: AtomicU32::new(0),
+            fuzz_level: AtomicU32::new(0),
+            chorus_enabled: AtomicBool::new(false),
+            chorus_rate_hz: AtomicU32::new(0),
+            chorus_depth: AtomicU32::new(0),
+            chorus_mix: AtomicU32::new(0),
+            delay_enabled: AtomicBool::new(false),
+            delay_time_ms: AtomicU32::new(0),
+            delay_feedback: AtomicU32::new(0),
+            delay_mix: AtomicU32::new(0),
+            reverb_enabled: AtomicBool::new(false),
+            reverb_room: AtomicU32::new(0),
+            reverb_mix: AtomicU32::new(0),
+            voice: SharedVoiceSettings::new(),
+        };
+        shared.store(settings);
+        shared
+    }
+
+    pub fn store(&self, settings: &EffectSettings) {
+        self.output_level
+            .store(settings.output_level.to_bits(), Ordering::Relaxed);
+        self.bass.store(settings.bass.to_bits(), Ordering::Relaxed);
+        self.treble
+            .store(settings.treble.to_bits(), Ordering::Relaxed);
+        self.compressor_enabled
+            .store(settings.compressor.enabled, Ordering::Relaxed);
+        self.compressor_threshold_db.store(
+            settings.compressor.threshold_db.to_bits(),
+            Ordering::Relaxed,
+        );
+        self.compressor_ratio
+            .store(settings.compressor.ratio.to_bits(), Ordering::Relaxed);
+        self.overdrive_enabled
+            .store(settings.overdrive.enabled, Ordering::Relaxed);
+        self.overdrive_drive
+            .store(settings.overdrive.drive.to_bits(), Ordering::Relaxed);
+        self.overdrive_tone
+            .store(settings.overdrive.tone.to_bits(), Ordering::Relaxed);
+        self.overdrive_level
+            .store(settings.overdrive.level.to_bits(), Ordering::Relaxed);
+        self.distortion_enabled
+            .store(settings.distortion.enabled, Ordering::Relaxed);
+        self.distortion_drive
+            .store(settings.distortion.drive.to_bits(), Ordering::Relaxed);
+        self.fuzz_enabled
+            .store(settings.fuzz.enabled, Ordering::Relaxed);
+        self.fuzz_drive
+            .store(settings.fuzz.drive.to_bits(), Ordering::Relaxed);
+        self.fuzz_tone
+            .store(settings.fuzz.tone.to_bits(), Ordering::Relaxed);
+        self.fuzz_level
+            .store(settings.fuzz.level.to_bits(), Ordering::Relaxed);
+        self.chorus_enabled
+            .store(settings.chorus.enabled, Ordering::Relaxed);
+        self.chorus_rate_hz
+            .store(settings.chorus.rate_hz.to_bits(), Ordering::Relaxed);
+        self.chorus_depth
+            .store(settings.chorus.depth.to_bits(), Ordering::Relaxed);
+        self.chorus_mix
+            .store(settings.chorus.mix.to_bits(), Ordering::Relaxed);
+        self.delay_enabled
+            .store(settings.delay.enabled, Ordering::Relaxed);
+        self.delay_time_ms
+            .store(settings.delay.time_ms.to_bits(), Ordering::Relaxed);
+        self.delay_feedback
+            .store(settings.delay.feedback.to_bits(), Ordering::Relaxed);
+        self.delay_mix
+            .store(settings.delay.mix.to_bits(), Ordering::Relaxed);
+        self.reverb_enabled
+            .store(settings.reverb.enabled, Ordering::Relaxed);
+        self.reverb_room
+            .store(settings.reverb.room.to_bits(), Ordering::Relaxed);
+        self.reverb_mix
+            .store(settings.reverb.mix.to_bits(), Ordering::Relaxed);
+        self.voice.store(&settings.voice);
+    }
+
+    pub fn snapshot(&self) -> EffectSnapshot {
+        EffectSnapshot {
+            output_level: load_float(&self.output_level),
+            bass: load_float(&self.bass),
+            treble: load_float(&self.treble),
+            compressor_enabled: self.compressor_enabled.load(Ordering::Relaxed),
+            compressor_threshold_db: load_float(&self.compressor_threshold_db),
+            compressor_ratio: load_float(&self.compressor_ratio),
+            overdrive_enabled: self.overdrive_enabled.load(Ordering::Relaxed),
+            overdrive_drive: load_float(&self.overdrive_drive),
+            overdrive_tone: load_float(&self.overdrive_tone),
+            overdrive_level: load_float(&self.overdrive_level),
+            distortion_enabled: self.distortion_enabled.load(Ordering::Relaxed),
+            distortion_drive: load_float(&self.distortion_drive),
+            fuzz_enabled: self.fuzz_enabled.load(Ordering::Relaxed),
+            fuzz_drive: load_float(&self.fuzz_drive),
+            fuzz_tone: load_float(&self.fuzz_tone),
+            fuzz_level: load_float(&self.fuzz_level),
+            chorus_enabled: self.chorus_enabled.load(Ordering::Relaxed),
+            chorus_rate_hz: load_float(&self.chorus_rate_hz),
+            chorus_depth: load_float(&self.chorus_depth),
+            chorus_mix: load_float(&self.chorus_mix),
+            delay_enabled: self.delay_enabled.load(Ordering::Relaxed),
+            delay_time_ms: load_float(&self.delay_time_ms),
+            delay_feedback: load_float(&self.delay_feedback),
+            delay_mix: load_float(&self.delay_mix),
+            reverb_enabled: self.reverb_enabled.load(Ordering::Relaxed),
+            reverb_room: load_float(&self.reverb_room),
+            reverb_mix: load_float(&self.reverb_mix),
+            voice: self.voice.snapshot(),
+        }
+    }
+}
+
+fn load_float(value: &AtomicU32) -> f32 {
+    f32::from_bits(value.load(Ordering::Relaxed))
+}
+
+#[derive(Clone, Copy)]
+pub struct EffectSnapshot {
+    output_level: f32,
+    bass: f32,
+    treble: f32,
+    compressor_enabled: bool,
+    compressor_threshold_db: f32,
+    compressor_ratio: f32,
+    overdrive_enabled: bool,
+    overdrive_drive: f32,
+    overdrive_tone: f32,
+    overdrive_level: f32,
+    distortion_enabled: bool,
+    distortion_drive: f32,
+    fuzz_enabled: bool,
+    fuzz_drive: f32,
+    fuzz_tone: f32,
+    fuzz_level: f32,
+    chorus_enabled: bool,
+    chorus_rate_hz: f32,
+    chorus_depth: f32,
+    chorus_mix: f32,
+    delay_enabled: bool,
+    delay_time_ms: f32,
+    delay_feedback: f32,
+    delay_mix: f32,
+    reverb_enabled: bool,
+    reverb_room: f32,
+    reverb_mix: f32,
+    pub voice: VoiceEffectSnapshot,
+}
+
+pub struct EffectsProcessor {
+    sample_rate: f32,
+    bass_smoothing: f32,
+    treble_smoothing: f32,
+    distortion_bass_smoothing: f32,
+    bass_state: f32,
+    treble_state: f32,
+    distortion_bass_state: f32,
+    compressor_gain: f32,
+    overdrive_tone_state: f32,
+    fuzz_tone_state: f32,
+    chorus_phase: f32,
+    chorus_line: Vec<f32>,
+    chorus_index: usize,
+    delay_line: Vec<f32>,
+    delay_index: usize,
+    reverb_combs: [CombFilter; 4],
+    reverb_allpasses: [AllPassFilter; 2],
+}
+
+impl EffectsProcessor {
+    pub fn new(sample_rate: u32) -> Self {
+        let sample_rate = sample_rate as f32;
+        let comb_sizes = [0.0297, 0.0371, 0.0411, 0.0437];
+        let allpass_sizes = [0.005, 0.0017];
+        Self {
+            sample_rate,
+            bass_smoothing: 1.0 - (-TAU * 180.0 / sample_rate).exp(),
+            treble_smoothing: 1.0 - (-TAU * 2500.0 / sample_rate).exp(),
+            distortion_bass_smoothing: 1.0 - (-TAU * 100.0 / sample_rate).exp(),
+            bass_state: 0.0,
+            treble_state: 0.0,
+            distortion_bass_state: 0.0,
+            compressor_gain: 1.0,
+            overdrive_tone_state: 0.0,
+            fuzz_tone_state: 0.0,
+            chorus_phase: 0.0,
+            chorus_line: vec![0.0; (sample_rate * 0.06).ceil() as usize + 2],
+            chorus_index: 0,
+            delay_line: vec![0.0; sample_rate as usize * 2 + 1],
+            delay_index: 0,
+            reverb_combs: std::array::from_fn(|index| {
+                CombFilter::new((sample_rate * comb_sizes[index]) as usize)
+            }),
+            reverb_allpasses: std::array::from_fn(|index| {
+                AllPassFilter::new((sample_rate * allpass_sizes[index]) as usize)
+            }),
+        }
+    }
+
+    pub fn process(&mut self, mut sample: f32, settings: EffectSnapshot) -> f32 {
+        if settings.compressor_enabled {
+            sample = self.process_compressor(
+                sample,
+                settings.compressor_threshold_db,
+                settings.compressor_ratio,
+            );
+        }
+        if settings.overdrive_enabled {
+            let gain = 1.0 + settings.overdrive_drive * 1.2;
+            let driven = (sample * gain).tanh();
+            let cutoff_hz = 700.0 + settings.overdrive_tone * 10_500.0;
+            let smoothing = 1.0 - (-TAU * cutoff_hz / self.sample_rate).exp();
+            self.overdrive_tone_state += (driven - self.overdrive_tone_state) * smoothing;
+            sample = self.overdrive_tone_state * settings.overdrive_level;
+        }
+        self.distortion_bass_state +=
+            (sample - self.distortion_bass_state) * self.distortion_bass_smoothing;
+        if settings.distortion_enabled {
+            let gain = settings.distortion_drive;
+            sample = ((sample - self.distortion_bass_state) * gain).tanh() / gain.sqrt().sqrt();
+        }
+        if settings.fuzz_enabled {
+            let gain = 1.0 + settings.fuzz_drive * 2.0;
+            let bias = 0.22;
+            let driven = ((sample * gain + bias).tanh() - bias.tanh()) / (1.0 - bias.tanh());
+            let cutoff_hz = 600.0 + settings.fuzz_tone * 10_400.0;
+            let smoothing = 1.0 - (-TAU * cutoff_hz / self.sample_rate).exp();
+            self.fuzz_tone_state += (driven - self.fuzz_tone_state) * smoothing;
+            sample = self.fuzz_tone_state * settings.fuzz_level;
+        }
+        self.bass_state += (sample - self.bass_state) * self.bass_smoothing;
+        self.treble_state += (sample - self.treble_state) * self.treble_smoothing;
+        let bass_gain = (settings.bass - 0.5) * 1.5;
+        let treble_gain = (settings.treble - 0.5) * 1.5;
+        sample += self.bass_state * bass_gain + (sample - self.treble_state) * treble_gain;
+        if settings.chorus_enabled {
+            sample = self.process_chorus(sample, settings);
+        }
+        if settings.delay_enabled {
+            sample = self.process_delay(sample, settings);
+        }
+        if settings.reverb_enabled {
+            sample = self.process_reverb(sample, settings);
+        }
+        soft_limit(sample * settings.output_level)
+    }
+
+    fn process_compressor(&mut self, sample: f32, threshold_db: f32, ratio: f32) -> f32 {
+        let level_db = 20.0 * sample.abs().max(1.0e-6).log10();
+        let target_gain = if level_db > threshold_db {
+            let compressed_db = threshold_db + (level_db - threshold_db) / ratio;
+            10.0_f32.powf((compressed_db - level_db) / 20.0)
+        } else {
+            1.0
+        };
+        let smoothing = if target_gain < self.compressor_gain {
+            0.08
+        } else {
+            0.002
+        };
+        self.compressor_gain += (target_gain - self.compressor_gain) * smoothing;
+        sample * self.compressor_gain
+    }
+
+    fn process_chorus(&mut self, sample: f32, settings: EffectSnapshot) -> f32 {
+        let center = self.sample_rate * 0.025;
+        let sweep = self.sample_rate * 0.018 * settings.chorus_depth;
+        let delay = center + sweep * self.chorus_phase.sin();
+        let wet = read_delay(&self.chorus_line, self.chorus_index, delay);
+        self.chorus_line[self.chorus_index] = sample;
+        self.chorus_index = (self.chorus_index + 1) % self.chorus_line.len();
+        self.chorus_phase =
+            (self.chorus_phase + TAU * settings.chorus_rate_hz / self.sample_rate) % TAU;
+        sample * (1.0 - settings.chorus_mix) + wet * settings.chorus_mix
+    }
+
+    fn process_delay(&mut self, sample: f32, settings: EffectSnapshot) -> f32 {
+        let delay = self.sample_rate * settings.delay_time_ms / 1000.0;
+        let wet = read_delay(&self.delay_line, self.delay_index, delay);
+        self.delay_line[self.delay_index] = sample + wet * settings.delay_feedback;
+        self.delay_index = (self.delay_index + 1) % self.delay_line.len();
+        sample * (1.0 - settings.delay_mix) + wet * settings.delay_mix
+    }
+
+    fn process_reverb(&mut self, sample: f32, settings: EffectSnapshot) -> f32 {
+        let feedback = 0.55 + settings.reverb_room * 0.4;
+        let wet = self
+            .reverb_combs
+            .iter_mut()
+            .map(|comb| comb.process(sample, feedback))
+            .sum::<f32>()
+            * 0.25;
+        let wet = self
+            .reverb_allpasses
+            .iter_mut()
+            .fold(wet, |signal, filter| filter.process(signal));
+        sample * (1.0 - settings.reverb_mix) + wet * settings.reverb_mix
+    }
+}
+
+pub struct VoiceProcessor {
+    sample_rate: f32,
+    shifter: pitch_shift::Shifter<Box<pitch_shift::RawState>>,
+    autotune_active: bool,
+    block_index: usize,
+    input_block: [f32; 128],
+    output_block: [f32; 128],
+    smoothed_correction: f32,
+    compressor_gain: f32,
+    chorus_phase: f32,
+    chorus_line: Vec<f32>,
+    chorus_index: usize,
+    delay_line: Vec<f32>,
+    delay_index: usize,
+    reverb_combs: [CombFilter; 4],
+    reverb_allpasses: [AllPassFilter; 2],
+}
+
+impl VoiceProcessor {
+    pub fn new(sample_rate: u32) -> Self {
+        let sample_rate = sample_rate as f32;
+        let state: Box<pitch_shift::RawState> = vec![0.0; pitch_shift::TOTAL_F32]
+            .into_boxed_slice()
+            .try_into()
+            .expect("pitch shifter state has a fixed size");
+        let comb_sizes = [0.0297, 0.0371, 0.0411, 0.0437];
+        let allpass_sizes = [0.005, 0.0017];
+        Self {
+            sample_rate,
+            shifter: pitch_shift::Shifter::new(state),
+            autotune_active: false,
+            block_index: 0,
+            input_block: [0.0; 128],
+            output_block: [0.0; 128],
+            smoothed_correction: 0.0,
+            compressor_gain: 1.0,
+            chorus_phase: 0.0,
+            chorus_line: vec![0.0; (sample_rate * 0.06).ceil() as usize + 2],
+            chorus_index: 0,
+            delay_line: vec![0.0; sample_rate as usize * 2 + 1],
+            delay_index: 0,
+            reverb_combs: std::array::from_fn(|index| {
+                CombFilter::new((sample_rate * comb_sizes[index]) as usize)
+            }),
+            reverb_allpasses: std::array::from_fn(|index| {
+                AllPassFilter::new((sample_rate * allpass_sizes[index]) as usize)
+            }),
+        }
+    }
+
+    pub fn process(
+        &mut self,
+        input: f32,
+        settings: VoiceEffectSnapshot,
+        correction_semitones: f32,
+    ) -> f32 {
+        if !settings.enabled {
+            self.block_index = 0;
+            self.autotune_active = false;
+            self.output_block.fill(0.0);
+            self.smoothed_correction = 0.0;
+            return 0.0;
+        }
+
+        if settings.autotune != self.autotune_active {
+            self.output_block.fill(0.0);
+            if !settings.autotune {
+                self.smoothed_correction = 0.0;
+            }
+            self.autotune_active = settings.autotune;
+        }
+
+        let output = if settings.autotune {
+            self.output_block[self.block_index]
+        } else {
+            self.process_effects(input * settings.input_gain, settings)
+        };
+        self.input_block[self.block_index] = input * settings.input_gain;
+        self.block_index += 1;
+        if self.block_index == self.input_block.len() {
+            let correction = if settings.autotune {
+                let target_correction =
+                    (correction_semitones * settings.tune_strength).clamp(-2.0, 2.0);
+                let smoothing = 1.0 - (-128.0 / (self.sample_rate * 0.04)).exp();
+                self.smoothed_correction +=
+                    (target_correction - self.smoothed_correction) * smoothing;
+                self.smoothed_correction
+            } else {
+                self.smoothed_correction = 0.0;
+                0.0
+            };
+            let shifted = self.shifter.shift(
+                &self.input_block,
+                correction,
+                self.output_block.len(),
+                self.sample_rate,
+            );
+            if settings.autotune {
+                let mut block = [0.0; 128];
+                block.copy_from_slice(shifted);
+                for (index, sample) in block.iter().enumerate() {
+                    self.output_block[index] = self.process_effects(*sample, settings);
+                }
+            } else {
+                self.output_block.fill(0.0);
+            }
+            self.block_index = 0;
+        }
+        output
+    }
+
+    fn process_effects(&mut self, mut sample: f32, settings: VoiceEffectSnapshot) -> f32 {
+        if settings.compression > 0.0 {
+            let level = sample.abs();
+            let threshold = 0.35;
+            let ratio = 1.0 + settings.compression * 7.0;
+            let target = if level > threshold {
+                (threshold + (level - threshold) / ratio) / level
+            } else {
+                1.0
+            };
+            let smoothing = if target < self.compressor_gain {
+                0.08
+            } else {
+                0.002
+            };
+            self.compressor_gain += (target - self.compressor_gain) * smoothing;
+            sample *= self.compressor_gain;
+        }
+
+        if settings.chorus_enabled {
+            let center = self.sample_rate * 0.025;
+            let sweep = self.sample_rate * 0.018 * settings.chorus_depth;
+            let delay = center + sweep * self.chorus_phase.sin();
+            let wet = read_delay(&self.chorus_line, self.chorus_index, delay);
+            self.chorus_line[self.chorus_index] = sample;
+            self.chorus_index = (self.chorus_index + 1) % self.chorus_line.len();
+            self.chorus_phase =
+                (self.chorus_phase + TAU * settings.chorus_rate_hz / self.sample_rate) % TAU;
+            sample = sample * (1.0 - settings.chorus_mix) + wet * settings.chorus_mix;
+        }
+
+        if settings.delay_enabled {
+            let delay = self.sample_rate * settings.delay_time_ms / 1000.0;
+            let wet = read_delay(&self.delay_line, self.delay_index, delay);
+            self.delay_line[self.delay_index] = sample + wet * settings.delay_feedback;
+            self.delay_index = (self.delay_index + 1) % self.delay_line.len();
+            sample = sample * (1.0 - settings.delay_mix) + wet * settings.delay_mix;
+        }
+
+        if settings.reverb_enabled {
+            let feedback = 0.55 + settings.reverb_room * 0.4;
+            let wet = self
+                .reverb_combs
+                .iter_mut()
+                .map(|comb| comb.process(sample, feedback))
+                .sum::<f32>()
+                * 0.25;
+            let wet = self
+                .reverb_allpasses
+                .iter_mut()
+                .fold(wet, |signal, filter| filter.process(signal));
+            sample = sample * (1.0 - settings.reverb_mix) + wet * settings.reverb_mix;
+        }
+
+        sample * settings.output_level
+    }
+}
+
+pub fn soft_limit(sample: f32) -> f32 {
+    const CEILING: f32 = 0.88;
+    const HEADROOM: f32 = 1.0 - CEILING;
+    let magnitude = sample.abs();
+    if magnitude <= CEILING {
+        sample
+    } else {
+        sample.signum() * (CEILING + HEADROOM * (1.0 - (-(magnitude - CEILING) / HEADROOM).exp()))
+    }
+}
+
+fn read_delay(buffer: &[f32], write_index: usize, delay_samples: f32) -> f32 {
+    let length = buffer.len();
+    let read_position = (write_index as f32 - delay_samples.max(1.0)).rem_euclid(length as f32);
+    let first_index = read_position.floor() as usize;
+    let second_index = (first_index + 1) % length;
+    let fraction = read_position - first_index as f32;
+    buffer[first_index] * (1.0 - fraction) + buffer[second_index] * fraction
+}
+
+struct CombFilter {
+    buffer: Vec<f32>,
+    index: usize,
+}
+
+impl CombFilter {
+    fn new(length: usize) -> Self {
+        Self {
+            buffer: vec![0.0; length.max(1)],
+            index: 0,
+        }
+    }
+
+    fn process(&mut self, sample: f32, feedback: f32) -> f32 {
+        let delayed = self.buffer[self.index];
+        self.buffer[self.index] = sample + delayed * feedback;
+        self.index = (self.index + 1) % self.buffer.len();
+        delayed
+    }
+}
+
+struct AllPassFilter {
+    buffer: Vec<f32>,
+    index: usize,
+}
+
+impl AllPassFilter {
+    fn new(length: usize) -> Self {
+        Self {
+            buffer: vec![0.0; length.max(1)],
+            index: 0,
+        }
+    }
+
+    fn process(&mut self, sample: f32) -> f32 {
+        let delayed = self.buffer[self.index];
+        let output = delayed - sample * 0.5;
+        self.buffer[self.index] = sample + delayed * 0.5;
+        self.index = (self.index + 1) % self.buffer.len();
+        output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EffectSettings, EffectsProcessor, SharedEffectSettings, VoiceProcessor};
+    use std::f32::consts::TAU;
+
+    #[test]
+    fn effect_settings_reject_non_finite_values() {
+        let mut settings = EffectSettings::default();
+        settings.delay.feedback = f32::NAN;
+        assert!(settings.normalized().is_err());
+    }
+
+    #[test]
+    fn effect_settings_clamp_unsafe_feedback() {
+        let mut settings = EffectSettings::default();
+        settings.delay.feedback = 1.5;
+        assert_eq!(settings.normalized().unwrap().delay.feedback, 0.85);
+    }
+
+    #[test]
+    fn soft_limiter_preserves_small_signals_and_reduces_peaks() {
+        assert_eq!(super::soft_limit(0.4), 0.4);
+        assert!(super::soft_limit(1.2) > 0.99);
+        assert!(super::soft_limit(1.2) < 1.0);
+        assert!(super::soft_limit(-1.2) > -1.0);
+    }
+
+    fn sine_output(settings: &EffectSettings, frequency: f32, amplitude: f32) -> Vec<f32> {
+        let snapshot = SharedEffectSettings::new(settings).snapshot();
+        let mut processor = EffectsProcessor::new(48_000);
+        (0..24_000)
+            .map(|index| {
+                let input = amplitude * (TAU * frequency * index as f32 / 48_000.0).sin();
+                processor.process(input, snapshot)
+            })
+            .skip(12_000)
+            .collect()
+    }
+
+    fn rms(samples: &[f32]) -> f32 {
+        (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn neutral_guitar_eq_preserves_clean_signal() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        let snapshot = SharedEffectSettings::new(&settings).snapshot();
+        let mut processor = EffectsProcessor::new(48_000);
+        for index in 0..4000 {
+            let input = 0.2 * (TAU * 440.0 * index as f32 / 48_000.0).sin();
+            assert_eq!(processor.process(input, snapshot), input);
+        }
+    }
+
+    #[test]
+    fn guitar_eq_controls_bass_and_treble_independently() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        settings.bass = 0.0;
+        let low_bass = rms(&sine_output(&settings, 80.0, 0.1));
+        let low_bass_high_frequency = rms(&sine_output(&settings, 5000.0, 0.1));
+        settings.bass = 1.0;
+        let high_bass = rms(&sine_output(&settings, 80.0, 0.1));
+        let high_bass_high_frequency = rms(&sine_output(&settings, 5000.0, 0.1));
+        assert!(high_bass > low_bass * 3.0);
+        assert!(high_bass_high_frequency < low_bass_high_frequency * 1.1);
+
+        settings.bass = 0.5;
+        settings.treble = 0.0;
+        let low_treble = rms(&sine_output(&settings, 5000.0, 0.1));
+        let low_treble_low_frequency = rms(&sine_output(&settings, 80.0, 0.1));
+        settings.treble = 1.0;
+        let high_treble = rms(&sine_output(&settings, 5000.0, 0.1));
+        let high_treble_low_frequency = rms(&sine_output(&settings, 80.0, 0.1));
+        assert!(high_treble > low_treble * 2.5);
+        assert!(high_treble_low_frequency < low_treble_low_frequency * 1.1);
+    }
+
+    #[test]
+    fn distortion_low_drive_is_gentle_and_cuts_low_frequency_buildup() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        settings.distortion.enabled = true;
+        settings.distortion.drive = 1.0;
+        let low_frequency = rms(&sine_output(&settings, 80.0, 0.1));
+        let mid_frequency = rms(&sine_output(&settings, 440.0, 0.1));
+        assert!(low_frequency < mid_frequency * 0.75);
+
+        let gentle = sine_output(&settings, 400.0, 0.2);
+        settings.distortion.drive = 20.0;
+        let saturated = sine_output(&settings, 400.0, 0.2);
+        let harmonic_ratio = |samples: &[f32]| {
+            let magnitude = |harmonic: f32| {
+                let (sine, cosine) = samples.iter().enumerate().fold(
+                    (0.0, 0.0),
+                    |(sine, cosine), (index, sample)| {
+                        let phase = TAU * harmonic * 400.0 * index as f32 / 48_000.0;
+                        (sine + sample * phase.sin(), cosine + sample * phase.cos())
+                    },
+                );
+                sine.hypot(cosine)
+            };
+            magnitude(3.0) / magnitude(1.0)
+        };
+        assert!(harmonic_ratio(&gentle) < 0.01);
+        assert!(harmonic_ratio(&saturated) > 0.1);
+        assert!(saturated.iter().all(|sample| sample.abs() < 1.0));
+    }
+
+    #[test]
+    #[ignore]
+    fn measure_voice_processing_block_cost() {
+        let sample_rate = 48_000;
+        let mut settings = EffectSettings::default();
+        settings.voice.enabled = true;
+        settings.voice.autotune = true;
+        settings.voice.chorus.enabled = true;
+        settings.voice.delay.enabled = true;
+        settings.voice.reverb.enabled = true;
+        let snapshot = SharedEffectSettings::new(&settings).snapshot().voice;
+        let mut processor = VoiceProcessor::new(sample_rate);
+        let mut durations = Vec::with_capacity(2_000);
+        for block in 0..2_000 {
+            let started = std::time::Instant::now();
+            for offset in 0..128 {
+                let index = block * 128 + offset;
+                let input = (TAU * 220.0 * index as f32 / sample_rate as f32).sin() * 0.2;
+                std::hint::black_box(processor.process(input, snapshot, 0.5));
+            }
+            durations.push(started.elapsed());
+        }
+        durations.sort_unstable();
+        eprintln!(
+            "voice block median: {:?}, p99: {:?}, max: {:?}",
+            durations[1_000], durations[1_980], durations[1_999]
+        );
+    }
+
+    #[test]
+    fn voice_autotune_recovers_after_silence() {
+        let sample_rate = 48_000;
+        let mut settings = EffectSettings::default();
+        settings.voice.enabled = true;
+        settings.voice.autotune = true;
+        settings.voice.compression = 0.0;
+        settings.voice.output_level = 1.0;
+        let snapshot = SharedEffectSettings::new(&settings).snapshot().voice;
+        let mut processor = VoiceProcessor::new(sample_rate);
+
+        for _ in 0..4096 {
+            assert!(processor.process(0.0, snapshot, 0.0).is_finite());
+        }
+        let output: Vec<_> = (0..8192)
+            .map(|index| {
+                let input = (TAU * 220.0 * index as f32 / sample_rate as f32).sin() * 0.2;
+                processor.process(input, snapshot, 0.5)
+            })
+            .collect();
+        assert!(output.iter().all(|sample| sample.is_finite()));
+        assert!(output[4096..].iter().any(|sample| sample.abs() > 0.01));
+    }
+
+    #[test]
+    fn voice_autotune_survives_silence_while_bypassed() {
+        let sample_rate = 48_000;
+        let mut settings = EffectSettings::default();
+        settings.voice.enabled = true;
+        settings.voice.compression = 0.0;
+        settings.voice.output_level = 1.0;
+        let bypass = SharedEffectSettings::new(&settings).snapshot().voice;
+        settings.voice.autotune = true;
+        let active = SharedEffectSettings::new(&settings).snapshot().voice;
+        let mut processor = VoiceProcessor::new(sample_rate);
+
+        for index in 0..4096 {
+            let input = (TAU * 220.0 * index as f32 / sample_rate as f32).sin() * 1.0e-30;
+            assert!(processor.process(input, bypass, 0.0).is_finite());
+        }
+        let output: Vec<_> = (0..8192)
+            .map(|index| {
+                let input = (TAU * 220.0 * index as f32 / sample_rate as f32).sin() * 0.2;
+                processor.process(input, active, 0.5)
+            })
+            .collect();
+        assert!(output.iter().all(|sample| sample.is_finite()));
+        assert!(output[4096..].iter().any(|sample| sample.abs() > 0.01));
+    }
+
+    #[test]
+    fn voice_autotune_preserves_harmonics_without_correction() {
+        let sample_rate = 48_000;
+        let mut settings = EffectSettings::default();
+        settings.voice.enabled = true;
+        settings.voice.autotune = true;
+        settings.voice.compression = 0.0;
+        settings.voice.input_gain = 1.0;
+        settings.voice.output_level = 1.0;
+        let snapshot = SharedEffectSettings::new(&settings).snapshot().voice;
+        let mut processor = VoiceProcessor::new(sample_rate);
+        let input: Vec<f32> = (0..24_000)
+            .map(|index| {
+                let time = index as f32 / sample_rate as f32;
+                0.15 * (TAU * 220.0 * time).sin()
+                    + 0.08 * (TAU * 440.0 * time).sin()
+                    + 0.04 * (TAU * 660.0 * time).sin()
+            })
+            .collect();
+        let output: Vec<f32> = input
+            .iter()
+            .map(|sample| processor.process(*sample, snapshot, 0.0))
+            .collect();
+        let mut best_error = f32::INFINITY;
+        for delay in 0..2048 {
+            let mut input_energy = 0.0;
+            let mut output_energy = 0.0;
+            let mut product = 0.0;
+            for index in 12_000..16_000 {
+                let reference = input[index - delay];
+                let actual = output[index];
+                input_energy += reference * reference;
+                output_energy += actual * actual;
+                product += reference * actual;
+            }
+            let error = 1.0 - product * product / (input_energy * output_energy).max(1e-12);
+            best_error = best_error.min(error);
+        }
+        assert!(best_error < 0.1, "relative waveform error: {best_error}");
+    }
+
+    #[test]
+    fn voice_autotune_shifts_pitch_without_changing_stream_length() {
+        let sample_rate = 48_000;
+        let mut settings = EffectSettings::default();
+        settings.voice.enabled = true;
+        settings.voice.autotune = true;
+        settings.voice.tune_strength = 1.0;
+        settings.voice.output_level = 1.0;
+        let shared = SharedEffectSettings::new(&settings);
+        let snapshot = shared.snapshot().voice;
+        let mut processor = VoiceProcessor::new(sample_rate);
+        let mut baseline_processor = VoiceProcessor::new(sample_rate);
+        let mut output = Vec::with_capacity(sample_rate as usize);
+        let mut baseline = Vec::with_capacity(sample_rate as usize);
+
+        for index in 0..sample_rate {
+            let input = (TAU * 440.0 * index as f32 / sample_rate as f32).sin() * 0.2;
+            output.push(processor.process(input, snapshot, 1.0));
+            baseline.push(baseline_processor.process(input, snapshot, 0.0));
+        }
+
+        let start = 8_000;
+        let end = 40_000;
+        let crossings = output[start..end]
+            .windows(2)
+            .filter(|pair| pair[0] <= 0.0 && pair[1] > 0.0)
+            .count();
+        let measured_frequency = crossings as f32 * sample_rate as f32 / (end - start) as f32;
+        let baseline_crossings = baseline[start..end]
+            .windows(2)
+            .filter(|pair| pair[0] <= 0.0 && pair[1] > 0.0)
+            .count();
+        let baseline_frequency =
+            baseline_crossings as f32 * sample_rate as f32 / (end - start) as f32;
+        assert!(
+            measured_frequency > baseline_frequency + 5.0,
+            "baseline: {baseline_frequency} Hz, corrected: {measured_frequency} Hz"
+        );
+    }
+
+    #[test]
+    fn voice_autotune_can_be_bypassed_and_reenabled_cleanly() {
+        let sample_rate = 48_000;
+        let mut active = EffectSettings::default();
+        active.voice.enabled = true;
+        active.voice.autotune = true;
+        active.voice.tune_strength = 1.0;
+        active.voice.output_level = 1.0;
+        let active_snapshot = SharedEffectSettings::new(&active).snapshot().voice;
+
+        let mut bypass = active.clone();
+        bypass.voice.autotune = false;
+        let bypass_snapshot = SharedEffectSettings::new(&bypass).snapshot().voice;
+
+        let mut processor = VoiceProcessor::new(sample_rate);
+        let mut output = Vec::with_capacity(sample_rate as usize * 2);
+        for index in 0..sample_rate * 2 {
+            let input = (TAU * 440.0 * index as f32 / sample_rate as f32).sin() * 0.2;
+            let snapshot = if (sample_rate / 2..sample_rate * 3 / 2).contains(&index) {
+                bypass_snapshot
+            } else {
+                active_snapshot
+            };
+            output.push(processor.process(input, snapshot, 1.0));
+        }
+
+        assert!(output.iter().all(|sample| sample.is_finite()));
+        let start = 72_000;
+        let end = 96_000;
+        let crossings = output[start..end]
+            .windows(2)
+            .filter(|pair| pair[0] <= 0.0 && pair[1] > 0.0)
+            .count();
+        let measured_frequency = crossings as f32 * sample_rate as f32 / (end - start) as f32;
+        assert!(
+            measured_frequency > 460.0,
+            "autotune output after re-enable: {measured_frequency} Hz"
+        );
+    }
+
+    #[test]
+    fn voice_autotune_toggle_preserves_shifter_stream() {
+        let sample_rate = 48_000;
+        let mut settings = EffectSettings::default();
+        settings.voice.enabled = true;
+        settings.voice.autotune = true;
+        settings.voice.compression = 0.0;
+        let active = SharedEffectSettings::new(&settings).snapshot().voice;
+        settings.voice.autotune = false;
+        let bypass = SharedEffectSettings::new(&settings).snapshot().voice;
+        let mut toggled = VoiceProcessor::new(sample_rate);
+        let mut continuous = VoiceProcessor::new(sample_rate);
+
+        for index in 0..12_000 {
+            let input = (TAU * 223.0 * index as f32 / sample_rate as f32).sin() * 0.2;
+            let mode = if (3_003..5_007).contains(&index) {
+                bypass
+            } else {
+                active
+            };
+            let actual = toggled.process(input, mode, 0.0);
+            let expected = continuous.process(input, active, 0.0);
+            if index >= 5_135 {
+                assert!((actual - expected).abs() < 1e-6, "sample {index}");
+            }
+        }
+    }
+
+    #[test]
+    fn overdrive_soft_clips_and_respects_output_bounds() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        settings.overdrive.enabled = true;
+        settings.overdrive.drive = 18.0;
+        settings.overdrive.tone = 1.0;
+        settings.overdrive.level = 1.0;
+        let shared = SharedEffectSettings::new(&settings);
+        let snapshot = shared.snapshot();
+        let mut processor = EffectsProcessor::new(48_000);
+
+        let output = (0..2_000).fold(0.0, |_, _| processor.process(0.8, snapshot));
+        assert!(output > 0.7);
+        assert!(output <= 1.0);
+    }
+
+    #[test]
+    fn fuzz_has_an_asymmetric_clipping_curve() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        settings.fuzz.enabled = true;
+        settings.fuzz.drive = 3.0;
+        settings.fuzz.tone = 1.0;
+        settings.fuzz.level = 1.0;
+        let shared = SharedEffectSettings::new(&settings);
+        let snapshot = shared.snapshot();
+        let mut positive_processor = EffectsProcessor::new(48_000);
+        let mut negative_processor = EffectsProcessor::new(48_000);
+
+        let positive = (0..2_000).fold(0.0, |_, _| positive_processor.process(0.1, snapshot));
+        let negative = (0..2_000).fold(0.0, |_, _| negative_processor.process(-0.1, snapshot));
+        assert!((positive - negative).abs() > 0.05);
+        assert!((-1.0..=1.0).contains(&positive));
+        assert!((-1.0..=1.0).contains(&negative));
+    }
+
+    #[test]
+    fn delay_produces_an_echo_after_the_selected_time() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        settings.distortion.enabled = false;
+        settings.delay.enabled = true;
+        settings.delay.time_ms = 1.0;
+        settings.delay.feedback = 0.0;
+        settings.delay.mix = 1.0;
+        let shared = SharedEffectSettings::new(&settings);
+        let snapshot = shared.snapshot();
+        let mut processor = EffectsProcessor::new(48_000);
+
+        assert_eq!(processor.process(1.0, snapshot), 0.0);
+        for _ in 1..48 {
+            processor.process(0.0, snapshot);
+        }
+        assert!(processor.process(0.0, snapshot) > 0.9);
+    }
+
+    #[test]
+    fn reverb_produces_a_tail() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        settings.distortion.enabled = false;
+        settings.reverb.enabled = true;
+        settings.reverb.mix = 1.0;
+        let shared = SharedEffectSettings::new(&settings);
+        let snapshot = shared.snapshot();
+        let mut processor = EffectsProcessor::new(48_000);
+
+        processor.process(1.0, snapshot);
+        let mut tail = 0.0;
+        for _ in 0..2000 {
+            tail += processor.process(0.0, snapshot).abs();
+        }
+        assert!(tail > 0.01);
+    }
+}
