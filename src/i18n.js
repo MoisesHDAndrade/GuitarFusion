@@ -2,6 +2,18 @@ const staticTranslations = {
   "DESKTOP / 001": ["DESKTOP / 001", "DESKTOP / 001"],
   "LIVE RIG": ["RACK AO VIVO", "LIVE RIG"],
   "Rack de efeitos": ["Rack de efeitos", "Effects rack"],
+  "Biblioteca de efeitos": ["Biblioteca de efeitos", "Effects library"],
+  "BIBLIOTECA": ["BIBLIOTECA", "LIBRARY"],
+  "Dinâmica": ["Dinâmica", "Dynamics"],
+  "Filtro e modulação": ["Filtro e modulação", "Filter and modulation"],
+  "Ambiência": ["Ambiência", "Space"],
+  "Áreas do rack": ["Áreas do rack", "Rack views"],
+  "Guitarra": ["Guitarra", "Guitar"],
+  "Voz": ["Voz", "Voice"],
+  "Correção de afinação": ["Correção de afinação", "Pitch correction"],
+  "Compressão": ["Compressão", "Compression"],
+  "Ativar compressão vocal": ["Ativar compressão vocal", "Enable vocal compression"],
+  "Rack vazio": ["Rack vazio", "Empty rack"],
   "ROTEAMENTO": ["ROTEAMENTO", "ROUTING"],
   "Dispositivos": ["Dispositivos", "Devices"],
   "Atualizar": ["Atualizar", "Refresh"],
@@ -106,6 +118,9 @@ const messages = {
   moveEarlier: ["Mover {name} para antes", "Move {name} earlier"],
   moveLater: ["Mover {name} para depois", "Move {name} later"],
   dragEffect: ["Arrastar {name}", "Drag {name}"],
+  removeModule: ["Remover {name}", "Remove {name}"],
+  collapseLibrary: ["Recolher biblioteca", "Collapse library"],
+  expandLibrary: ["Expandir biblioteca", "Expand library"],
 };
 
 const errorPrefixes = {

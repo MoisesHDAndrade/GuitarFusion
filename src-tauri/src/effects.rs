@@ -283,6 +283,7 @@ pub struct VoiceSettings {
     pub scale_mode: u8,
     pub input_gain: f32,
     pub output_level: f32,
+    pub compression_enabled: bool,
     pub compression: f32,
     pub chorus: ChorusSettings,
     pub delay: DelaySettings,
@@ -299,6 +300,7 @@ impl Default for VoiceSettings {
             scale_mode: 0,
             input_gain: 1.0,
             output_level: 0.7,
+            compression_enabled: true,
             compression: 0.35,
             chorus: ChorusSettings::default(),
             delay: DelaySettings::default(),
@@ -406,6 +408,7 @@ struct SharedVoiceSettings {
     tune_strength: AtomicU32,
     input_gain: AtomicU32,
     output_level: AtomicU32,
+    compression_enabled: AtomicBool,
     compression: AtomicU32,
     chorus_enabled: AtomicBool,
     chorus_rate_hz: AtomicU32,
@@ -427,6 +430,7 @@ pub struct VoiceEffectSnapshot {
     pub tune_strength: f32,
     pub input_gain: f32,
     pub output_level: f32,
+    pub compression_enabled: bool,
     pub compression: f32,
     pub chorus_enabled: bool,
     pub chorus_rate_hz: f32,
@@ -449,6 +453,7 @@ impl SharedVoiceSettings {
             tune_strength: AtomicU32::new(0),
             input_gain: AtomicU32::new(0),
             output_level: AtomicU32::new(0),
+            compression_enabled: AtomicBool::new(true),
             compression: AtomicU32::new(0),
             chorus_enabled: AtomicBool::new(false),
             chorus_rate_hz: AtomicU32::new(0),
@@ -473,6 +478,8 @@ impl SharedVoiceSettings {
             .store(settings.input_gain.to_bits(), Ordering::Relaxed);
         self.output_level
             .store(settings.output_level.to_bits(), Ordering::Relaxed);
+        self.compression_enabled
+            .store(settings.compression_enabled, Ordering::Relaxed);
         self.compression
             .store(settings.compression.to_bits(), Ordering::Relaxed);
         self.chorus_enabled
@@ -506,6 +513,7 @@ impl SharedVoiceSettings {
             tune_strength: load_float(&self.tune_strength),
             input_gain: load_float(&self.input_gain),
             output_level: load_float(&self.output_level),
+            compression_enabled: self.compression_enabled.load(Ordering::Relaxed),
             compression: load_float(&self.compression),
             chorus_enabled: self.chorus_enabled.load(Ordering::Relaxed),
             chorus_rate_hz: load_float(&self.chorus_rate_hz),
@@ -1093,23 +1101,25 @@ impl VoiceProcessor {
     }
 
     fn process_effects(&mut self, mut sample: f32, settings: VoiceEffectSnapshot) -> f32 {
-        if settings.compression > 0.0 {
+        let target = if settings.compression_enabled && settings.compression > 0.0 {
             let level = sample.abs();
             let threshold = 0.35;
             let ratio = 1.0 + settings.compression * 7.0;
-            let target = if level > threshold {
+            if level > threshold {
                 (threshold + (level - threshold) / ratio) / level
             } else {
                 1.0
-            };
-            let smoothing = if target < self.compressor_gain {
-                0.08
-            } else {
-                0.002
-            };
-            self.compressor_gain += (target - self.compressor_gain) * smoothing;
-            sample *= self.compressor_gain;
-        }
+            }
+        } else {
+            1.0
+        };
+        let smoothing = if target < self.compressor_gain {
+            0.08
+        } else {
+            0.002
+        };
+        self.compressor_gain += (target - self.compressor_gain) * smoothing;
+        sample *= self.compressor_gain;
 
         if settings.chorus_enabled {
             let center = self.sample_rate * 0.025;
@@ -1235,6 +1245,34 @@ mod tests {
         let mut settings = EffectSettings::default();
         settings.delay.feedback = 1.5;
         assert_eq!(settings.normalized().unwrap().delay.feedback, 0.85);
+    }
+
+    #[test]
+    fn vocal_compressor_can_be_bypassed_without_changing_its_strength() {
+        let mut settings = EffectSettings::default();
+        settings.voice.enabled = true;
+        settings.voice.output_level = 1.0;
+        settings.voice.compression = 1.0;
+        let active = SharedEffectSettings::new(&settings).snapshot().voice;
+        settings.voice.compression_enabled = false;
+        let bypass = SharedEffectSettings::new(&settings).snapshot().voice;
+        let mut compressed = VoiceProcessor::new(48_000);
+        let mut clean = VoiceProcessor::new(48_000);
+        let mut compressed_output = 0.0;
+        let mut clean_output = 0.0;
+        for _ in 0..4000 {
+            compressed_output = compressed.process(0.8, active, 0.0);
+            clean_output = clean.process(0.8, bypass, 0.0);
+        }
+        assert!(compressed_output < 0.5);
+        assert!((clean_output - 0.8).abs() < 0.001);
+        assert_eq!(bypass.compression, 1.0);
+        let first_bypassed = compressed.process(0.8, bypass, 0.0);
+        assert!((first_bypassed - compressed_output).abs() < 0.01);
+        for _ in 0..4000 {
+            compressed_output = compressed.process(0.8, bypass, 0.0);
+        }
+        assert!((compressed_output - 0.8).abs() < 0.001);
     }
 
     #[test]

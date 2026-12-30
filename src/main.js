@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createI18n } from "./i18n.js";
-import { DEFAULT_RACK_ORDER, moveRackEffect, normalizeRackOrder } from "./rack.js";
+import { DEFAULT_RACK_ORDER, moveRackEffect, normalizeRackOrder, normalizeRackSelection, normalizeVoiceSelection } from "./rack.js";
 
 const languageSelect = document.querySelector("#language-select");
 const LANGUAGE_STORAGE_KEY = "guitarfusion.language";
@@ -20,6 +20,8 @@ const presetName = document.querySelector("#preset-name");
 const savePresetButton = document.querySelector("#save-preset");
 const presetButtons = document.querySelector("#preset-buttons");
 const effectsRack = document.querySelector("#effects-rack");
+const effectLibrary = document.querySelector("#effect-library");
+const libraryToggle = document.querySelector("#library-toggle");
 const deviceNote = document.querySelector("#device-note");
 const message = document.querySelector("#message");
 const tunerToggle = document.querySelector("#tuner-toggle");
@@ -51,6 +53,7 @@ const DEFAULT_SETTINGS = {
     scaleMode: 0,
     inputGain: 1,
     outputLevel: 0.7,
+    compressionEnabled: true,
     compression: 0.35,
     chorus: { enabled: false, rateHz: 0.8, depth: 0.4, mix: 0.2 },
     delay: { enabled: false, timeMs: 280, feedback: 0.22, mix: 0.18 },
@@ -210,6 +213,15 @@ let settingsUpdateTimer;
 let tunerEnabled = false;
 let tunerPollTimer;
 let audioStatusPollTimer;
+let currentView = "guitar";
+
+const VOICE_ENABLE_PATHS = {
+  pitch: "voice.autotune",
+  compressor: "voice.compressionEnabled",
+  chorus: "voice.chorus.enabled",
+  delay: "voice.delay.enabled",
+  reverb: "voice.reverb.enabled",
+};
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -237,7 +249,7 @@ function normalizeSettings(value = {}) {
   const voiceDelay = voice.delay ?? {};
   const voiceReverb = voice.reverb ?? {};
 
-  return {
+  const settings = {
     outputLevel: boundedNumber(value.outputLevel, defaults.outputLevel, 0, 1),
     bass: boundedNumber(value.bass, defaults.bass, 0, 1),
     treble: boundedNumber(value.treble, defaults.treble, 0, 1),
@@ -293,6 +305,7 @@ function normalizeSettings(value = {}) {
       scaleMode: boundedNumber(voice.scaleMode, defaults.voice.scaleMode, 0, 2),
       inputGain: boundedNumber(voice.inputGain, defaults.voice.inputGain, 0, 4),
       outputLevel: boundedNumber(voice.outputLevel, defaults.voice.outputLevel, 0, 1),
+      compressionEnabled: voice.compressionEnabled === undefined ? true : Boolean(voice.compressionEnabled),
       compression: boundedNumber(voice.compression, defaults.voice.compression, 0, 1),
       chorus: {
         enabled: Boolean(voiceChorus.enabled),
@@ -313,14 +326,17 @@ function normalizeSettings(value = {}) {
       },
     },
   };
+  settings.rackItems = normalizeRackSelection(value.rackItems, settings);
+  settings.voiceItems = normalizeVoiceSelection(value.voiceItems, settings.voice);
+  return settings;
 }
 
 function loadSettings() {
   try {
     const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    return saved ? normalizeSettings(JSON.parse(saved)) : clone(DEFAULT_SETTINGS);
+    return saved ? normalizeSettings(JSON.parse(saved)) : normalizeSettings(DEFAULT_SETTINGS);
   } catch {
-    return clone(DEFAULT_SETTINGS);
+    return normalizeSettings(DEFAULT_SETTINGS);
   }
 }
 
@@ -422,18 +438,67 @@ function syncControlsFromSettings() {
 }
 
 function renderRack() {
+  const visibleOrder = currentSettings.rackOrder.filter((effect) => currentSettings.rackItems.includes(effect));
   currentSettings.rackOrder.forEach((effect, index) => {
     const card = effectsRack.querySelector(`[data-effect-card="${effect}"]`);
     if (effectsRack.children[index] !== card) effectsRack.insertBefore(card, effectsRack.children[index]);
+    card.hidden = !currentSettings.rackItems.includes(effect);
     const name = card.querySelector("h3").textContent;
-    for (const [selector, key] of [[".rack-earlier", "moveEarlier"], [".rack-later", "moveLater"], [".rack-drag", "dragEffect"]]) {
+    for (const [selector, key] of [[".rack-earlier", "moveEarlier"], [".rack-later", "moveLater"], [".rack-drag", "dragEffect"], [".rack-remove", "removeModule"]]) {
       const button = card.querySelector(selector);
       button.title = t(key, { name });
       button.setAttribute("aria-label", button.title);
     }
-    card.querySelector(".rack-earlier").disabled = index === 0;
-    card.querySelector(".rack-later").disabled = index === currentSettings.rackOrder.length - 1;
+    const visibleIndex = visibleOrder.indexOf(effect);
+    card.querySelector(".rack-earlier").disabled = visibleIndex <= 0;
+    card.querySelector(".rack-later").disabled = visibleIndex < 0 || visibleIndex === visibleOrder.length - 1;
   });
+  document.querySelector("#guitar-empty").hidden = visibleOrder.length > 0;
+  document.querySelectorAll("[data-add-effect]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(currentSettings.rackItems.includes(button.dataset.addEffect)));
+  });
+  document.querySelectorAll("[data-voice-module]").forEach((module) => {
+    const name = module.dataset.voiceModule;
+    const enabled = Boolean(getSetting(VOICE_ENABLE_PATHS[name]));
+    module.hidden = !currentSettings.voiceItems.includes(name);
+    module.classList.toggle("is-bypassed", !enabled);
+    const remove = module.querySelector(".voice-remove");
+    const label = document.querySelector(`[data-voice-add="${name}"]`).textContent;
+    remove.title = t("removeModule", { name: label });
+    remove.setAttribute("aria-label", remove.title);
+  });
+  document.querySelectorAll("[data-voice-add]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(currentSettings.voiceItems.includes(button.dataset.voiceAdd)));
+  });
+}
+
+function setRackMembership(effect, voice = false) {
+  const key = voice ? "voiceItems" : "rackItems";
+  const selected = currentSettings[key].includes(effect);
+  if (selected) {
+    currentSettings[key] = currentSettings[key].filter((item) => item !== effect);
+    setSetting(voice ? VOICE_ENABLE_PATHS[effect] : `${effect}.enabled`, false);
+  } else {
+    currentSettings[key].push(effect);
+  }
+  activePresetId = null;
+  syncControlsFromSettings();
+  renderPresetButtons();
+  persistCurrentSettings();
+  sendSettingsToAudio();
+}
+
+function setView(view) {
+  currentView = view;
+  for (const name of ["guitar", "voice", "tuner"]) {
+    document.querySelector(`#${name}-view`).hidden = name !== view;
+  }
+  document.querySelectorAll("[data-view]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  });
+  document.querySelectorAll(".library-content > details").forEach((group) => { group.hidden = view !== "guitar"; });
+  document.querySelector(".library-voice").hidden = view !== "voice";
+  document.querySelector(".preset-strip").hidden = view === "tuner";
 }
 
 function updateRackOrder(effect, position) {
@@ -457,7 +522,10 @@ function setupRack() {
       button.className = className;
       button.textContent = symbol;
       button.addEventListener("click", () => {
-        updateRackOrder(effect, currentSettings.rackOrder.indexOf(effect) + offset);
+        const visible = currentSettings.rackOrder.filter((item) => currentSettings.rackItems.includes(item));
+        const neighbor = visible[visible.indexOf(effect) + offset];
+        if (!neighbor) return;
+        updateRackOrder(effect, currentSettings.rackOrder.indexOf(neighbor));
         const focusTarget = button.disabled ? actions.querySelector(offset < 0 ? ".rack-later" : ".rack-earlier") : button;
         focusTarget.focus();
       });
@@ -479,6 +547,12 @@ function setupRack() {
       card.classList.remove("is-dragging");
     });
     actions.append(handle);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "rack-remove";
+    remove.textContent = "×";
+    remove.addEventListener("click", () => setRackMembership(effect));
+    actions.append(remove);
     card.append(actions);
     card.addEventListener("dragover", (event) => {
       if (draggedEffect) event.preventDefault();
@@ -495,6 +569,17 @@ function setupRack() {
       if (from < position) position -= 1;
       updateRackOrder(draggedEffect, position);
     });
+  });
+}
+
+function setupVoiceRack() {
+  document.querySelectorAll("[data-voice-module]").forEach((module) => {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "voice-remove";
+    remove.textContent = "×";
+    remove.addEventListener("click", () => setRackMembership(module.dataset.voiceModule, true));
+    module.append(remove);
   });
 }
 
@@ -794,6 +879,8 @@ languageSelect.addEventListener("change", () => {
   localStorage.setItem(LANGUAGE_STORAGE_KEY, languageSelect.value);
   i18n.apply(languageSelect.value);
   renderRack();
+  libraryToggle.title = t(effectLibrary.classList.contains("is-collapsed") ? "expandLibrary" : "collapseLibrary");
+  libraryToggle.setAttribute("aria-label", libraryToggle.title);
   renderEngineLabels();
   tunerToggle.querySelector("span:last-child").textContent = t(tunerEnabled ? "tunerOn" : "tunerOff");
   renderTunerReading(lastTunerReading);
@@ -803,6 +890,16 @@ languageSelect.addEventListener("change", () => {
 });
 
 refreshButton.addEventListener("click", refreshDevices);
+libraryToggle.addEventListener("click", () => {
+  const collapsed = effectLibrary.classList.toggle("is-collapsed");
+  libraryToggle.setAttribute("aria-expanded", String(!collapsed));
+  libraryToggle.title = t(collapsed ? "expandLibrary" : "collapseLibrary");
+  libraryToggle.setAttribute("aria-label", libraryToggle.title);
+  libraryToggle.textContent = collapsed ? "›" : "‹";
+});
+document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => setView(button.dataset.view)));
+document.querySelectorAll("[data-add-effect]").forEach((button) => button.addEventListener("click", () => setRackMembership(button.dataset.addEffect)));
+document.querySelectorAll("[data-voice-add]").forEach((button) => button.addEventListener("click", () => setRackMembership(button.dataset.voiceAdd, true)));
 engineToggle.addEventListener("click", toggleAudio);
 tunerToggle.addEventListener("click", toggleTuner);
 savePresetButton.addEventListener("click", savePreset);
@@ -820,7 +917,11 @@ document.querySelectorAll("[data-setting]").forEach((control) => {
 });
 
 setupRack();
+setupVoiceRack();
 syncControlsFromSettings();
+libraryToggle.title = t("collapseLibrary");
+libraryToggle.setAttribute("aria-label", libraryToggle.title);
+setView(currentView);
 renderPresetButtons();
 renderEngineLabels();
 tunerToggle.querySelector("span:last-child").textContent = t("tunerOff");

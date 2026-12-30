@@ -20,6 +20,7 @@ Tailwind CSS; a captura e o processamento de áudio ficam no Rust.
 - **Afinador cromático** e presets de fábrica para diferentes estilos.
 - **Canal de voz independente:** entrada de microfone, correção de afinação,
   compressão, chorus, echo e reverb.
+- **Biblioteca recolhível:** escolha os módulos de guitarra ou voz que aparecem no rack; cada módulo tem seu próprio controle de ativação.
 - **Presets pessoais** salvos localmente e interface em português ou inglês.
 - Seleção de dispositivos de entrada e saída, com suporte a canais separados
   quando disponíveis.
@@ -35,6 +36,11 @@ Tailwind CSS; a captura e o processamento de áudio ficam no Rust.
    individualmente. Ajuste graves, agudos e volume conforme necessário.
 5. Se o som estiver excessivamente saturado, reduza o ganho ou evite empilhar
    overdrive, distorção e fuzz.
+
+Use as abas **Guitarra**, **Voz** e **Afinador** para alternar as áreas. Na
+biblioteca lateral, adicione os módulos desejados e ligue-os no próprio rack.
+Remover um módulo também o desliga, mas preserva seus ajustes. Os dispositivos
+ficam no menu superior e os presets podem ser expandidos no rack.
 
 Os dispositivos de entrada, voz e saída precisam usar a **mesma taxa de
 amostragem**. O aplicativo ainda não faz conversão entre taxas. O idioma e os
@@ -103,6 +109,7 @@ audio capture and processing run in Rust.
 - **Chromatic tuner** and factory presets for a range of styles.
 - **Independent voice channel:** microphone input, pitch correction,
   compression, chorus, echo, and reverb.
+- **Collapsible library:** choose which guitar or voice modules appear in the rack; each has its own enable switch.
 - **Personal presets** stored locally and a Portuguese/English interface.
 - Selectable input and output devices, with separate input channels where available.
 
@@ -117,6 +124,11 @@ audio capture and processing run in Rust.
    Adjust bass, treble, and volume as needed.
 5. If the sound is overly saturated, lower the drive or avoid stacking
    overdrive, distortion, and fuzz.
+
+Use the **Guitar**, **Voice**, and **Tuner** tabs to switch views. Add modules
+from the library and enable them in the rack. Removing a module also disables
+it while preserving its settings. Devices are in the top menu, and presets can
+be expanded in the rack.
 
 Input, voice, and output devices must use the **same sample rate**. Sample-rate
 conversion is not implemented yet. Language preferences and presets are stored
