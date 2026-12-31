@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.0] - 2026-12-31
+
+### Atualizações principais
+- add looper module and audio routing updates (`7f24463`)
+
 ## [0.8.0] - 2026-12-31
 
 ### Novidades
