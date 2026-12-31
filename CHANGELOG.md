@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.7.0] - 2026-12-31
+
+### Novidades
+- add voice presets and enhance voice processing features (`e2cfb10`)
+
 ## [0.6.3] - 2026-12-31
 
 ### Refatorações

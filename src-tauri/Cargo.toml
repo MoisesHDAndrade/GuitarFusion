@@ -1,6 +1,6 @@
 [package]
 name = "guitarfusion"
-version = "0.6.3"
+version = "0.7.0"
 description = "Open-source real-time guitar effects for desktop"
 authors = ["GuitarFusion contributors"]
 edition = "2021"
