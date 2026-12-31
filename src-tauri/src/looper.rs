@@ -45,6 +45,7 @@ pub enum LooperAction {
     Stop = 2,
     Clear = 3,
     Undo = 4,
+    Overdub = 5,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,6 +73,7 @@ pub struct LooperStatus {
     pub position_ms: u32,
     pub duration_ms: u32,
     pub can_undo: bool,
+    pub layers: u32,
     pub source: u8,
     pub level: f32,
 }
@@ -84,6 +86,7 @@ pub struct SharedLooperState {
     position_ms: AtomicU32,
     duration_ms: AtomicU32,
     can_undo: AtomicBool,
+    layers: AtomicU32,
 }
 
 impl Default for SharedLooperState {
@@ -96,6 +99,7 @@ impl Default for SharedLooperState {
             position_ms: AtomicU32::new(0),
             duration_ms: AtomicU32::new(0),
             can_undo: AtomicBool::new(false),
+            layers: AtomicU32::new(0),
         }
     }
 }
@@ -124,6 +128,7 @@ impl SharedLooperState {
         self.position_ms.store(0, Ordering::Relaxed);
         self.duration_ms.store(0, Ordering::Relaxed);
         self.can_undo.store(false, Ordering::Relaxed);
+        self.layers.store(0, Ordering::Relaxed);
     }
 
     pub fn status(&self) -> LooperStatus {
@@ -132,6 +137,7 @@ impl SharedLooperState {
             position_ms: self.position_ms.load(Ordering::Relaxed),
             duration_ms: self.duration_ms.load(Ordering::Relaxed),
             can_undo: self.can_undo.load(Ordering::Relaxed),
+            layers: self.layers.load(Ordering::Relaxed),
             source: self.source.load(Ordering::Relaxed),
             level: f32::from_bits(self.level.load(Ordering::Relaxed)),
         }
@@ -146,6 +152,7 @@ impl SharedLooperState {
             2 => LooperAction::Stop,
             3 => LooperAction::Clear,
             4 => LooperAction::Undo,
+            5 => LooperAction::Overdub,
             _ => LooperAction::None,
         }
     }
@@ -158,7 +165,15 @@ impl SharedLooperState {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
-    fn publish(&self, mode: LooperMode, position: usize, loop_len: usize, sample_rate: u32, can_undo: bool) {
+    fn publish(
+        &self,
+        mode: LooperMode,
+        position: usize,
+        loop_len: usize,
+        sample_rate: u32,
+        can_undo: bool,
+        layers: u32,
+    ) {
         let sr = sample_rate.max(1) as u64;
         self.mode.store(mode as u8, Ordering::Relaxed);
         self.position_ms
@@ -166,6 +181,7 @@ impl SharedLooperState {
         self.duration_ms
             .store(((loop_len as u64 * 1000) / sr) as u32, Ordering::Relaxed);
         self.can_undo.store(can_undo, Ordering::Relaxed);
+        self.layers.store(layers, Ordering::Relaxed);
     }
 }
 
@@ -177,6 +193,8 @@ pub struct LooperProcessor {
     loop_len: usize,
     position: usize,
     can_undo: bool,
+    layers: u32,
+    undo_layers: u32,
 }
 
 impl LooperProcessor {
@@ -190,6 +208,8 @@ impl LooperProcessor {
             loop_len: 0,
             position: 0,
             can_undo: false,
+            layers: 0,
+            undo_layers: 0,
         }
     }
 
@@ -200,6 +220,7 @@ impl LooperProcessor {
             LooperAction::Stop => self.handle_stop(),
             LooperAction::Clear => self.handle_clear(),
             LooperAction::Undo => self.handle_undo(),
+            LooperAction::Overdub => self.handle_overdub(),
         }
     }
 
@@ -210,6 +231,7 @@ impl LooperProcessor {
             self.loop_len,
             self.sample_rate,
             self.can_undo,
+            self.layers,
         );
     }
 
@@ -256,24 +278,48 @@ impl LooperProcessor {
         }
     }
 
+    fn start_overdub(&mut self) {
+        if self.loop_len == 0 {
+            return;
+        }
+        self.undo_buffer[..self.loop_len].copy_from_slice(&self.buffer[..self.loop_len]);
+        self.undo_layers = self.layers;
+        self.layers = self.layers.saturating_add(1);
+        self.can_undo = true;
+        self.mode = LooperMode::Overdubbing;
+    }
+
+    fn handle_overdub(&mut self) {
+        match self.mode {
+            LooperMode::Playing => self.start_overdub(),
+            LooperMode::Stopped => {
+                if self.loop_len > 0 {
+                    self.position = 0;
+                    self.start_overdub();
+                }
+            }
+            LooperMode::Overdubbing => {
+                self.mode = LooperMode::Playing;
+            }
+            LooperMode::Empty | LooperMode::Recording => {}
+        }
+    }
+
     fn handle_pedal(&mut self) {
         match self.mode {
             LooperMode::Empty => {
                 self.loop_len = 0;
                 self.position = 0;
                 self.can_undo = false;
+                self.layers = 0;
+                self.undo_layers = 0;
                 self.mode = LooperMode::Recording;
             }
             LooperMode::Recording => {
                 self.finalize_recording(LooperMode::Playing);
             }
             LooperMode::Playing => {
-                if self.loop_len > 0 {
-                    self.undo_buffer[..self.loop_len]
-                        .copy_from_slice(&self.buffer[..self.loop_len]);
-                    self.can_undo = true;
-                    self.mode = LooperMode::Overdubbing;
-                }
+                self.start_overdub();
             }
             LooperMode::Overdubbing => {
                 self.mode = LooperMode::Playing;
@@ -305,6 +351,8 @@ impl LooperProcessor {
         self.loop_len = 0;
         self.position = 0;
         self.can_undo = false;
+        self.layers = 0;
+        self.undo_layers = 0;
     }
 
     fn handle_undo(&mut self) {
@@ -312,6 +360,7 @@ impl LooperProcessor {
             return;
         }
         std::mem::swap(&mut self.buffer, &mut self.undo_buffer);
+        std::mem::swap(&mut self.layers, &mut self.undo_layers);
         if self.mode == LooperMode::Overdubbing {
             self.mode = LooperMode::Playing;
         }
@@ -330,6 +379,8 @@ impl LooperProcessor {
             self.buffer[self.loop_len - 1 - index] *= gain;
         }
         self.position = 0;
+        self.layers = 1;
+        self.undo_layers = 1;
         self.mode = next_mode;
     }
 }

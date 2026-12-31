@@ -1051,6 +1051,12 @@ select option {
   color: #d3fa67;
 }
 
+.looper-overdub-btn[aria-pressed="true"] {
+  border-color: #f0a16d;
+  color: #131712;
+  background: #f0a16d;
+}
+
 .looper-pedal:disabled,
 .looper-btn:disabled {
   opacity: 0.4;

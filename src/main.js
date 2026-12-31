@@ -42,6 +42,7 @@ const looperDot = document.querySelector("#looper-dot");
 const looperModeLabel = document.querySelector("#looper-mode-label");
 const looperTime = document.querySelector("#looper-time");
 const looperPedal = document.querySelector("#looper-pedal");
+const looperOverdub = document.querySelector("#looper-overdub");
 const looperStop = document.querySelector("#looper-stop");
 const looperUndo = document.querySelector("#looper-undo");
 const looperClear = document.querySelector("#looper-clear");
@@ -309,7 +310,7 @@ let settingsUpdateTimer;
 let tunerEnabled = false;
 let tunerPollTimer;
 let looperPollTimer;
-let lastLooperStatus = { mode: "empty", positionMs: 0, durationMs: 0, canUndo: false, source: 0, level: 0.85 };
+let lastLooperStatus = { mode: "empty", positionMs: 0, durationMs: 0, canUndo: false, layers: 0, source: 0, level: 0.85 };
 let audioStatusPollTimer;
 let currentView = "guitar";
 
@@ -1046,7 +1047,8 @@ function renderLooperStatus(status) {
     overdubbing: "looperOverdubbing",
     stopped: "looperStopped",
   }[mode] ?? "looperEmpty";
-  looperModeLabel.textContent = t(modeKey);
+  const layers = status.layers ?? 0;
+  looperModeLabel.textContent = layers > 1 ? `${t(modeKey)} ×${layers}` : t(modeKey);
 
   const pedalKey = {
     empty: "looperRecord",
@@ -1070,6 +1072,8 @@ function renderLooperStatus(status) {
   looperProgressFill.style.width = `${pct}%`;
 
   looperPedal.disabled = !audioRunning;
+  looperOverdub.disabled = !audioRunning || !hasLoop || mode === "recording";
+  looperOverdub.setAttribute("aria-pressed", String(mode === "overdubbing"));
   looperStop.disabled = !audioRunning || !hasLoop || mode === "stopped";
   looperUndo.disabled = !audioRunning || !status.canUndo;
   looperClear.disabled = !audioRunning || !hasLoop;
@@ -1289,10 +1293,11 @@ clearShortcutButton.addEventListener("click", () => {
   savePresetShortcuts();
   renderPresetButtons();
 });
-looperPedal.addEventListener("click", () => triggerLooper("pedal"));
-looperStop.addEventListener("click", () => triggerLooper("stop"));
-looperUndo.addEventListener("click", () => triggerLooper("undo"));
-looperClear.addEventListener("click", () => triggerLooper("clear"));
+looperPedal.addEventListener("click", (event) => { event.currentTarget.blur(); triggerLooper("pedal"); });
+looperOverdub.addEventListener("click", (event) => { event.currentTarget.blur(); triggerLooper("overdub"); });
+looperStop.addEventListener("click", (event) => { event.currentTarget.blur(); triggerLooper("stop"); });
+looperUndo.addEventListener("click", (event) => { event.currentTarget.blur(); triggerLooper("undo"); });
+looperClear.addEventListener("click", (event) => { event.currentTarget.blur(); triggerLooper("clear"); });
 looperSource.addEventListener("change", sendLooperConfig);
 looperLevel.addEventListener("input", sendLooperConfig);
 document.addEventListener("keydown", (event) => {
@@ -1326,7 +1331,7 @@ document.addEventListener("keydown", (event) => {
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
   if (event.code === "Space") {
-    if (!audioRunning || currentView === "tuner" || tag === "BUTTON") return;
+    if (!audioRunning || currentView === "tuner") return;
     event.preventDefault();
     triggerLooper("pedal");
     return;
@@ -1510,6 +1515,7 @@ async function initializeAudio() {
   await refreshDevices();
   if (startupError) setError(startupError);
   if (audioRunning) {
+    sendLooperConfig();
     pollLooper();
     pollAudioStatus();
   }

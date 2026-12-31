@@ -148,6 +148,7 @@ fn looper_action(action: String, state: State<'_, Mutex<AudioSettings>>) -> Resu
     let state = state.lock().map_err(|error| error.to_string())?;
     let parsed = match action.as_str() {
         "pedal" => LooperAction::Pedal,
+        "overdub" => LooperAction::Overdub,
         "stop" => LooperAction::Stop,
         "clear" => LooperAction::Clear,
         "undo" => LooperAction::Undo,
