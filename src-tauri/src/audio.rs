@@ -456,6 +456,21 @@ fn alsa_card_names() -> HashMap<String, String> {
     HashMap::new()
 }
 
+fn preferred_stream_config(supported: &cpal::SupportedStreamConfig) -> StreamConfig {
+    let mut config = supported.config();
+    // Request ~10 ms period (512 frames at 44.1/48 kHz, 1024 at 96 kHz) so ALSA `plughw`
+    // does not fall back to huge 8192-frame periods.
+    let ideal = ((supported.sample_rate() as usize / 100)
+        .next_power_of_two()
+        .clamp(256, 2048)) as u32;
+    if let cpal::SupportedBufferSize::Range { min, max } = supported.buffer_size() {
+        if *min <= *max && *max > 0 {
+            config.buffer_size = cpal::BufferSize::Fixed(ideal.clamp(*min, *max));
+        }
+    }
+    config
+}
+
 impl AudioEngine {
     fn open(
         input_id: &str,
@@ -499,11 +514,11 @@ impl AudioEngine {
             ));
         }
 
-        let input_config = input_supported.config();
-        let output_config = output_supported.config();
-        let (producer, consumer) = RingBuffer::<f32>::new(16_384);
+        let input_config = preferred_stream_config(&input_supported);
+        let output_config = preferred_stream_config(&output_supported);
+        let (producer, consumer) = RingBuffer::<f32>::new(32_768);
         let (tuner_producer, tuner_consumer) = RingBuffer::<f32>::new(16_384);
-        let (voice_producer, voice_consumer) = RingBuffer::<f32>::new(16_384);
+        let (voice_producer, voice_consumer) = RingBuffer::<f32>::new(32_768);
         let (voice_pitch_producer, voice_pitch_consumer) = RingBuffer::<f32>::new(16_384);
         let mut voice_producer = Some(voice_producer);
         let mut voice_pitch_producer = Some(voice_pitch_producer);
@@ -589,9 +604,10 @@ impl AudioEngine {
             if voice_uses_guitar_device {
                 (None, Some(analyzer))
             } else {
+                let voice_config = preferred_stream_config(&voice_supported);
                 let voice_stream = build_voice_input_stream(
                     &voice_device,
-                    &voice_supported.config(),
+                    &voice_config,
                     voice_supported.sample_format(),
                     voice_input_channel as usize,
                     voice_producer
@@ -1489,21 +1505,76 @@ mod tests {
     }
 
     #[test]
-    fn ring_backlog_trims_drift_without_touching_normal_jitter() {
-        let (mut producer, mut consumer) = rtrb::RingBuffer::new(16_384);
-        for index in 0..500 {
-            producer.push(index as f32).unwrap();
-        }
-        assert_eq!(super::trim_ring_backlog(&mut consumer, 256, 48_000), 0);
-        assert_eq!(consumer.slots(), 500);
+    fn adaptive_stream_handles_faster_slower_and_huge_burst_clocks_without_glitches() {
+        use std::f32::consts::TAU;
 
-        for index in 500..4000 {
-            producer.push(index as f32).unwrap();
+        // Test both matched/small bursts (512 in / 256 out) AND pathological ALSA bursts (8192 in / 512 out).
+        for (input_rate, in_burst, out_block) in [
+            (47_940.0_f32, 512_usize, 256_usize),
+            (48_000.0, 512, 256),
+            (48_060.0, 512, 256),
+            (47_960.0, 8192, 512),
+            (48_040.0, 8192, 512),
+        ] {
+            let output_rate = 48_000_u32;
+            let (mut producer, mut consumer) = rtrb::RingBuffer::new(32_768);
+            let mut stream = super::AdaptiveStream::new(output_rate);
+
+            // Simulate an oversized initial ALSA callback when buffer is nearly empty.
+            for i in 0..256 {
+                let s = 0.5 * (TAU * 220.0 * i as f32 / input_rate).sin();
+                producer.push(s).unwrap();
+            }
+            stream.begin_block(&mut consumer, 8192);
+            for _ in 0..8192 {
+                assert_eq!(stream.next_sample(&mut consumer), 0.0);
+            }
+
+            let mut in_generated = 256_usize;
+            let mut in_accum = 0.0_f32;
+            let mut prev_out = 0.0_f32;
+            let mut max_step = 0.0_f32;
+            let mut steady_rms_sum = 0.0_f32;
+            let mut steady_count = 0_usize;
+
+            let total_blocks = (output_rate as usize * 20) / out_block;
+            let settle_blocks = (output_rate as usize * 2) / out_block;
+            for block in 0..total_blocks {
+                in_accum += out_block as f32 * (input_rate / output_rate as f32);
+                while in_accum >= in_burst as f32 {
+                    for _ in 0..in_burst {
+                        let s = 0.5 * (TAU * 220.0 * in_generated as f32 / input_rate).sin();
+                        producer.push(s).unwrap();
+                        in_generated += 1;
+                    }
+                    in_accum -= in_burst as f32;
+                }
+
+                stream.begin_block(&mut consumer, out_block);
+                for _ in 0..out_block {
+                    let out = stream.next_sample(&mut consumer);
+                    if block > settle_blocks {
+                        let step = (out - prev_out).abs();
+                        max_step = max_step.max(step);
+                        steady_rms_sum += out * out;
+                        steady_count += 1;
+                    }
+                    prev_out = out;
+                }
+                stream.end_block(&consumer);
+            }
+
+            let rms = (steady_rms_sum / steady_count as f32).sqrt();
+            // Natural max step of 0.5 * sin(2π * 220 * t) at 48 kHz is ~0.0144.
+            assert!(
+                max_step < 0.03,
+                "glitch at rate={input_rate} burst={in_burst}: max_step={max_step}"
+            );
+            assert!(
+                (rms - 0.3535).abs() < 0.02,
+                "unexpected RMS at rate={input_rate} burst={in_burst}: {rms}"
+            );
         }
-        let dropped = super::trim_ring_backlog(&mut consumer, 256, 48_000);
-        assert!(dropped > 3000);
-        assert_eq!(consumer.slots(), 384);
-        assert_eq!(consumer.pop().unwrap(), (4000 - 384) as f32);
     }
 }
 
@@ -1592,13 +1663,14 @@ where
     let mut looper = LooperProcessor::new(sample_rate);
     let mut metronome = MetronomeProcessor::new(sample_rate);
     let mut guitar_alignment_delay = AlignmentDelay::default();
+    let mut guitar_stream = AdaptiveStream::new(sample_rate);
+    let mut voice_stream = AdaptiveStream::new(sample_rate);
     let mut guitar_gain = if effect_settings.snapshot().guitar_enabled {
         1.0_f32
     } else {
         0.0_f32
     };
     let guitar_gain_step = 1.0 - (-1.0 / (sample_rate as f32 * 0.005)).exp();
-    let mut last_voice_input = 0.0_f32;
     let voice_hp_alpha = (-std::f32::consts::TAU * 75.0 / sample_rate as f32).exp();
     let mut voice_hp_prev_in = 0.0_f32;
     let mut voice_hp_prev_out = 0.0_f32;
@@ -1608,15 +1680,15 @@ where
             let settings = effect_settings.snapshot();
             let voice_settings = settings.voice;
             let frames = data.len() / channels;
-            trim_ring_backlog(&mut consumer, frames, sample_rate);
-            trim_ring_backlog(&mut voice_consumer, frames, sample_rate);
+            guitar_stream.begin_block(&mut consumer, frames);
+            voice_stream.begin_block(&mut voice_consumer, frames);
             looper.poll_actions(&looper_state);
             let voice_correction = voice_pitch_state.correction();
             let voice_period = voice_pitch_state.period_samples();
             let guitar_target = if settings.guitar_enabled { 1.0 } else { 0.0 };
 
             for frame in data.chunks_mut(channels) {
-                let input = sanitize_audio_input(consumer.pop().unwrap_or(0.0));
+                let input = guitar_stream.next_sample(&mut consumer);
                 guitar_gain += (guitar_target - guitar_gain) * guitar_gain_step;
                 let guitar = if guitar_gain > 1.0e-5 {
                     let processed = processor.process(input, settings);
@@ -1626,16 +1698,7 @@ where
                 } else {
                     0.0
                 };
-                let voice_raw = match voice_consumer.pop() {
-                    Ok(sample) => {
-                        last_voice_input = sanitize_audio_input(sample);
-                        last_voice_input
-                    }
-                    Err(_) => {
-                        last_voice_input *= 0.98;
-                        last_voice_input
-                    }
-                };
+                let voice_raw = voice_stream.next_sample(&mut voice_consumer);
                 let voice_hp =
                     voice_hp_alpha * (voice_hp_prev_out + voice_raw - voice_hp_prev_in);
                 voice_hp_prev_in = voice_raw;
@@ -1652,6 +1715,8 @@ where
                 let sample = soft_limit(guitar + voice + loop_out + click);
                 frame.fill(T::from_sample(sample));
             }
+            guitar_stream.end_block(&consumer);
+            voice_stream.end_block(&voice_consumer);
             looper.publish_status(&looper_state);
         },
         error_callback,
@@ -1659,19 +1724,173 @@ where
     )
 }
 
-fn trim_ring_backlog(consumer: &mut Consumer<f32>, frames: usize, sample_rate: u32) -> usize {
-    if frames == 0 {
-        return 0;
+fn hermite4(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
+    let c0 = y1;
+    let c1 = 0.5 * (y2 - y0);
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+    ((c3 * t + c2) * t + c1) * t + c0
+}
+
+struct AdaptiveStream {
+    sample_rate: u32,
+    active: bool,
+    avg_period: f32,
+    est_burst: f32,
+    last_end_slots: usize,
+    has_end_slots: bool,
+    avg_fill: f32,
+    rate_offset: f32,
+    step: f32,
+    phase: f32,
+    history: [f32; 4],
+    fade_gain: f32,
+    fade_step: f32,
+    starved_samples: usize,
+}
+
+impl AdaptiveStream {
+    fn new(sample_rate: u32) -> Self {
+        let sr = sample_rate.max(1) as f32;
+        let initial_target = (sr * 0.025).max(512.0);
+        Self {
+            sample_rate: sample_rate.max(1),
+            active: false,
+            avg_period: (sr * 0.010).max(256.0),
+            est_burst: (sr * 0.010).max(256.0),
+            last_end_slots: 0,
+            has_end_slots: false,
+            avg_fill: initial_target,
+            rate_offset: 0.0,
+            step: 1.0,
+            phase: 0.0,
+            history: [0.0; 4],
+            fade_gain: 0.0,
+            fade_step: 1.0 / (sr * 0.005).max(1.0),
+            starved_samples: 0,
+        }
     }
-    let target = (frames + (frames / 2).max(64)).max(sample_rate as usize / 200);
-    let max_buffered = (target * 2).max(frames * 3);
-    let available = consumer.slots();
-    if available <= max_buffered {
-        return 0;
+
+    fn target_fill(&self) -> f32 {
+        let min_target = (self.sample_rate as f32 * 0.022).max(512.0);
+        // Average fill across a sawtooth burst of size B is ~B/2 above the floor;
+        // keeping target >= 0.75 * est_burst + avg_period ensures the floor stays well above 0.
+        let burst_target = self.est_burst * 0.8 + self.avg_period * 1.25;
+        burst_target.max(min_target).min(16_384.0)
     }
-    let drop_count = available - target;
+
+    fn begin_block(&mut self, consumer: &mut Consumer<f32>, frames: usize) {
+        if frames == 0 {
+            return;
+        }
+        let available = consumer.slots();
+        if self.has_end_slots && available > self.last_end_slots {
+            let pushed = (available - self.last_end_slots) as f32;
+            if pushed <= 16_384.0 {
+                if pushed > self.est_burst {
+                    self.est_burst = pushed;
+                } else {
+                    self.est_burst = self.est_burst * 0.998 + pushed * 0.002;
+                }
+            }
+        }
+
+        // Ignore one-off huge ALSA startup buffer fills when estimating steady period size.
+        if frames <= (self.sample_rate as usize / 10).max(2048) {
+            self.avg_period += 0.1 * (frames as f32 - self.avg_period);
+        }
+
+        let target = self.target_fill();
+
+        // Emergency cap only if severe pause accumulated > ~350 ms above target.
+        let emergency_cap = (self.sample_rate as usize / 3)
+            .max(target as usize * 3)
+            .min(28_000);
+        if available > emergency_cap {
+            let keep = (target as usize + frames.min(2048)).min(available);
+            if available > keep {
+                drop_samples(consumer, available - keep);
+            }
+            self.avg_fill = target;
+            self.fade_gain = 0.0;
+        }
+
+        let available = consumer.slots();
+        if !self.active {
+            let needed = (target as usize).max(frames.min(8192) + 64);
+            if available >= needed && frames <= available {
+                for slot in &mut self.history {
+                    *slot = sanitize_audio_input(consumer.pop().unwrap_or(0.0));
+                }
+                self.phase = 0.0;
+                self.avg_fill = consumer.slots() as f32;
+                self.active = true;
+                self.fade_gain = 0.0;
+                self.starved_samples = 0;
+            }
+            return;
+        }
+
+        let midpoint = available as f32 - (frames as f32 * 0.5);
+        let alpha = (frames as f32 / (self.sample_rate as f32 * 0.35)).clamp(0.005, 0.08);
+        self.avg_fill += alpha * (midpoint - self.avg_fill);
+        let error = (self.avg_fill - target) / target;
+        let block_scale = (frames as f32 / 256.0).clamp(0.25, 8.0);
+        self.rate_offset =
+            (self.rate_offset + error * 0.000015 * block_scale).clamp(-0.004, 0.004);
+        self.step = (1.0 + self.rate_offset + error * 0.0008).clamp(0.996, 1.004);
+    }
+
+    fn end_block(&mut self, consumer: &Consumer<f32>) {
+        self.last_end_slots = consumer.slots();
+        self.has_end_slots = true;
+    }
+
+    fn next_sample(&mut self, consumer: &mut Consumer<f32>) -> f32 {
+        if !self.active {
+            self.history[3] *= 0.985;
+            return self.history[3];
+        }
+
+        while self.phase >= 1.0 {
+            match consumer.pop() {
+                Ok(sample) => {
+                    self.history[0] = self.history[1];
+                    self.history[1] = self.history[2];
+                    self.history[2] = self.history[3];
+                    self.history[3] = sanitize_audio_input(sample);
+                    self.phase -= 1.0;
+                    self.starved_samples = 0;
+                }
+                Err(_) => {
+                    self.phase = 1.0;
+                    self.starved_samples += 1;
+                    if self.starved_samples > (self.sample_rate as usize / 100).max(64) {
+                        self.active = false;
+                        self.fade_gain = 0.0;
+                    }
+                    self.history[3] *= 0.992;
+                    return self.history[3];
+                }
+            }
+        }
+
+        let sample = hermite4(
+            self.history[0],
+            self.history[1],
+            self.history[2],
+            self.history[3],
+            self.phase,
+        );
+        self.phase += self.step;
+        self.fade_gain = (self.fade_gain + self.fade_step).min(1.0);
+        sample * self.fade_gain
+    }
+}
+
+fn drop_samples(consumer: &mut Consumer<f32>, count: usize) -> usize {
     let mut dropped = 0;
-    while dropped < drop_count && consumer.pop().is_ok() {
+    while dropped < count && consumer.pop().is_ok() {
         dropped += 1;
     }
     dropped
