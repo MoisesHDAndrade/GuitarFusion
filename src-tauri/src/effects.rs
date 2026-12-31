@@ -1087,7 +1087,7 @@ impl PsolaShifter {
             min_delay,
             max_delay,
             phase: 0.0,
-            delay_a: min_delay + window * 0.5,
+            delay_a: min_delay + window,
             delay_b: min_delay + window * 0.5,
         }
     }
@@ -1096,7 +1096,7 @@ impl PsolaShifter {
         self.buffer.fill(0.0);
         self.write_pos = 0;
         self.phase = 0.0;
-        self.delay_a = self.min_delay + self.window * 0.5;
+        self.delay_a = self.min_delay + self.window;
         self.delay_b = self.min_delay + self.window * 0.5;
     }
 
@@ -1146,9 +1146,13 @@ impl PsolaShifter {
         period_samples: f32,
     ) -> f32 {
         let target = if pitch_up {
-            (reference_delay + self.window * 0.5).min(self.max_delay - 4.0)
+            (reference_delay + self.window * 0.5)
+                .max(self.min_delay + self.window * 1.05)
+                .min(self.max_delay - 4.0)
         } else {
-            (reference_delay - self.window * 0.5).max(self.min_delay + 4.0)
+            (reference_delay - self.window * 0.5)
+                .min(self.max_delay - self.window * 1.05)
+                .max(self.min_delay + 4.0)
         };
 
         let period = if period_samples >= 32.0 && period_samples <= self.window * 0.75 {
@@ -1158,13 +1162,23 @@ impl PsolaShifter {
         };
 
         if period > 0.0 {
+            let min_allowed = if pitch_up {
+                self.min_delay + self.window
+            } else {
+                self.min_delay + 4.0
+            };
+            let max_allowed = if pitch_up {
+                self.max_delay - 4.0
+            } else {
+                self.max_delay - self.window
+            };
             let step = if pitch_up { period } else { -period };
-            let mut best = reference_delay + step;
-            let mut best_dist = (best - target).abs();
-            for mult in 2..=12 {
+            let mut best = target;
+            let mut best_dist = f32::INFINITY;
+            for mult in 1..=24 {
                 let candidate = reference_delay + step * mult as f32;
-                if candidate < self.min_delay || candidate > self.max_delay {
-                    break;
+                if candidate < min_allowed || candidate > max_allowed {
+                    continue;
                 }
                 let dist = (candidate - target).abs();
                 if dist < best_dist {
