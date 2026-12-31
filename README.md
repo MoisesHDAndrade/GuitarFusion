@@ -23,7 +23,9 @@ O **GuitarFusion** é um aplicativo desktop de baixa latência para processament
 
 ### Recursos principais
 
-- **Rack de guitarra reordenável (9 módulos):** `Noise Gate`, `Compressor`, `Overdrive`, `Distortion` (ganho até 60×), `Fuzz`, `EQ` (graves, médios em 650 Hz ±12 dB e agudos), `Chorus`, `Delay / Echo` e `Reverb`. A ordem dos efeitos pode ser alterada por arraste ou botões de movimento, com transição suave sem estalos e salva nos presets.
+- **Rack de guitarra reordenável (9 módulos):** `Noise Gate`, `Compressor`, `Overdrive`, `Distortion` (ganho até 60×), `Fuzz`, `EQ` (graves, médios em 650 Hz ±12 dB e agudos), `Chorus`, `Delay / Echo` e `Reverb`. Inclui botão **INSTRUMENTO** para ligar/desligar a guitarra ao vivo sem estalos; a ordem dos efeitos pode ser alterada por arraste ou botões de movimento e é salva nos presets.
+- **Looper em tempo real (guitarra e voz):** buffer *lock-free* de até 60 segundos com `Gravar`, `Tocar`, `Overdub` (com botão dedicado e contador de camadas), `Parar`, `Desfazer` (*undo*), `Limpar`, seletor de fonte (`Ambos`, `Guitarra` ou `Voz`), controle de nível e atalho rápido na tecla **`Espaço`**.
+- **Metrônomo integrado (fora da gravação do loop):** ajuste de 40 a 240 BPM, **Tap Tempo**, compassos (`4/4`, `3/4`, `2/4`, `6/8`), acentuação no 1º tempo e volume independente — mixado estritamente após o looper para que o clique nunca saia gravado nos loops.
 - **Simulação de gabinete 4×12 (`CAB 4x12`) e controle `TIGHT`:**
   - Gabinete modelado com 6 filtros biquad RBJ (`cab.rs`) posicionado automaticamente após o último estágio de ganho/EQ para domar agudos estridentes e entregar timbres orgânicos.
   - Controle `TIGHT` com corte de graves pré-saturação no Overdrive (estilo Tube Screamer) e na Distortion (100 a 600 Hz) para definição em riffs pesados.
@@ -35,6 +37,7 @@ O **GuitarFusion** é um aplicativo desktop de baixa latência para processament
   - **Guitarra:** presets de fábrica em inglês cobrindo de clean a metal moderno com gabinete 4×12 (`Clean`, `Country`, `Blues`, `Crunch`, `Classic Rock`, `Pop Rock Clean`, `Pop Rock Crunch`, `Indie`, `Emo Clean`, `Emocore`, `Grunge`, `Heavy Grunge`, `Grunge Clean Chorus`, `Grungegaze`, `Shoegaze`, `Shoegaze Wall`, `Shoegaze Dream Clean`, `Post-Rock`, `Ambient`, `Hardcore`, `Metal`, `Nu Metal`, `Metalcore`, `Metalcore Rhythm`, `Metalcore Lead`, `Djent`, `Doom`, `Stoner`, `Lead`, `Fuzz`).
   - **Voz:** presets dedicados (`Clean Vocal`, `Studio Pop`, `Auto-Tune Pop`, `Warm Ballad`, `Vocal Chorus`, `Slapback Echo`, `Arena Reverb`).
   - Trocar presets em um rack preserva o outro integralmente; presets pessoais são salvos localmente para cada rack.
+  - **Atalhos de teclado por preset:** selecione qualquer preset (de Guitarra ou Voz) e clique em **Definir atalho** para vinculá-lo a uma tecla (`1`–`9`, `F1`–`F12`, `A`–`Z`, etc.) e trocar timbres instantaneamente enquanto toca.
 - **Afinador cromático:** detecção de pitch em tempo real (55–1200 Hz) com nota, frequência, desvio em cents e indicador visual (-50¢ a +50¢).
 - **Motor de áudio de baixa latência:** buffers circulares *lock-free* (`rtrb`) com controle automático de acúmulo/*clock drift* para manter o atraso baixo e estável durante sessões longas.
 - **Interface bilíngue e modular:** alternância instantânea entre **Português** e **English**, biblioteca lateral recolhível e seleção de dispositivos de entrada/saída com suporte a canais individuais.
@@ -102,7 +105,9 @@ Contribuições são bem-vindas! Ao relatar problemas, informe o sistema operaci
 
 ### Key features
 
-- **Reorderable guitar rack (9 modules):** `Noise Gate`, `Compressor`, `Overdrive`, `Distortion` (drive up to 60×), `Fuzz`, `EQ` (3-band: Bass, Mids @ 650 Hz ±12 dB, Treble), `Chorus`, `Delay / Echo`, and `Reverb`. Reorder via drag-and-drop or move buttons with click-free crossfading; order is saved per preset.
+- **Reorderable guitar rack (9 modules):** `Noise Gate`, `Compressor`, `Overdrive`, `Distortion` (drive up to 60×), `Fuzz`, `EQ` (3-band: Bass, Mids @ 650 Hz ±12 dB, Treble), `Chorus`, `Delay / Echo`, and `Reverb`. Includes a live **INSTRUMENT** toggle with click-free muting; reorder effects via drag-and-drop or move buttons, saved per preset.
+- **Real-time Looper (guitar & voice):** lock-free buffer up to 60 seconds with `Record`, `Play`, dedicated `Overdub` (with layer counter), `Stop`, `Undo`, `Clear`, source selector (`Both`, `Guitar`, or `Voice`), loop level, and **`Space`** keyboard shortcut.
+- **Built-in Metronome (excluded from loop recordings):** 40–240 BPM, **Tap Tempo**, time signatures (`4/4`, `3/4`, `2/4`, `6/8`), accented downbeat, and independent volume — mixed strictly post-looper so metronome clicks never bleed into recorded loops.
 - **4×12 Cabinet Simulation (`CAB 4x12`) & `TIGHT` control:**
   - 6-stage RBJ biquad speaker cabinet model (`cab.rs`) automatically placed after the last gain/EQ stage to tame harsh high frequencies.
   - `TIGHT` pre-gain low-cut filter for Overdrive (Tube Screamer style) and Distortion (100–600 Hz) for focused high-gain articulation.
@@ -114,6 +119,7 @@ Contribuições são bem-vindas! Ao relatar problemas, informe o sistema operaci
   - **Guitar:** English factory presets spanning clean to modern high-gain with 4×12 cabinet simulation (`Clean`, `Country`, `Blues`, `Crunch`, `Classic Rock`, `Pop Rock Clean`, `Pop Rock Crunch`, `Indie`, `Emo Clean`, `Emocore`, `Grunge`, `Heavy Grunge`, `Grunge Clean Chorus`, `Grungegaze`, `Shoegaze`, `Shoegaze Wall`, `Shoegaze Dream Clean`, `Post-Rock`, `Ambient`, `Hardcore`, `Metal`, `Nu Metal`, `Metalcore`, `Metalcore Rhythm`, `Metalcore Lead`, `Djent`, `Doom`, `Stoner`, `Lead`, `Fuzz`).
   - **Voice:** dedicated vocal presets (`Clean Vocal`, `Studio Pop`, `Auto-Tune Pop`, `Warm Ballad`, `Vocal Chorus`, `Slapback Echo`, `Arena Reverb`).
   - Switching presets in one rack never overwrites or interrupts the other; user presets are stored locally per rack.
+  - **Preset keyboard shortcuts:** select any Guitar or Voice preset and click **Set shortcut** to bind a key (`1`–`9`, `F1`–`F12`, `A`–`Z`, etc.) for instant hands-free preset switching while playing.
 - **Chromatic tuner:** real-time YIN pitch detection (55–1200 Hz) with note, frequency, cents readout, and visual needle meter (-50¢ to +50¢).
 - **Low-latency audio engine:** lock-free `rtrb` ring buffers with automatic clock-drift/backlog trimming to prevent latency growth over long sessions.
 - **Bilingual modular UI:** instant **Portuguese / English** switching, collapsible effect library, custom dark controls, and per-channel device routing.
@@ -157,6 +163,8 @@ GuitarFusion/
 │   ├── audio.rs               # Streams CPAL, ring buffers, controle de drift, afinador e YIN vocal
 │   ├── effects.rs             # Cadeia DSP de guitarra, canal vocal e shifter PSOLA
 │   ├── cab.rs                 # Simulador de gabinete 4×12 e filtros biquad RBJ
+│   ├── looper.rs              # Looper lock-free em tempo real (guitarra e voz)
+│   ├── metronome.rs           # Metrônomo lock-free mixado pós-looper
 │   └── presets.rs             # Presets de fábrica com gabinete 4×12
 ├── tests/                     # Testes unitários JS e de release
 └── tools/release.py           # Sincronização de versão, changelog e release
