@@ -4,6 +4,8 @@
 /dist
 /src-tauri/gen/schemas
 /PROMPT.md
+/versioning.md
+/tools/release.py
 
 # Local configuration and logs
 .env
