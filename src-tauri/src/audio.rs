@@ -2,6 +2,7 @@ use crate::effects::{
     soft_limit, EffectSettings, RackProcessor, SharedEffectSettings, VoiceProcessor, VoiceSettings,
 };
 use crate::looper::{LooperProcessor, SharedLooperState};
+use crate::metronome::{MetronomeProcessor, SharedMetronomeState};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -174,6 +175,7 @@ impl AudioControl {
         settings: EffectSettings,
         tuner_state: Arc<TunerState>,
         looper_state: Arc<SharedLooperState>,
+        metronome_state: Arc<SharedMetronomeState>,
     ) -> Result<Self, String> {
         let settings = settings.normalized()?;
         let voice_capture_active = settings.voice.enabled;
@@ -189,6 +191,7 @@ impl AudioControl {
         let worker_settings = Arc::clone(&effect_settings);
         let worker_tuner_state = Arc::clone(&tuner_state);
         let worker_looper_state = Arc::clone(&looper_state);
+        let worker_metronome_state = Arc::clone(&metronome_state);
         let voice_pitch_state = Arc::new(VoicePitchState::default());
         voice_pitch_state.configure(&settings.voice);
         let worker_voice_pitch_state = Arc::clone(&voice_pitch_state);
@@ -205,6 +208,7 @@ impl AudioControl {
                     worker_settings,
                     worker_tuner_state,
                     worker_looper_state,
+                    worker_metronome_state,
                     worker_voice_pitch_state,
                     error_sender,
                 ) {
@@ -462,6 +466,7 @@ impl AudioEngine {
         effect_settings: Arc<SharedEffectSettings>,
         tuner_state: Arc<TunerState>,
         looper_state: Arc<SharedLooperState>,
+        metronome_state: Arc<SharedMetronomeState>,
         voice_pitch_state: Arc<VoicePitchState>,
         error_sender: Sender<AudioWorkerMessage>,
     ) -> Result<Self, String> {
@@ -613,6 +618,7 @@ impl AudioEngine {
             output_supported.sample_rate(),
             Arc::clone(&voice_pitch_state),
             Arc::clone(&looper_state),
+            Arc::clone(&metronome_state),
             error_sender,
         )?;
         let tuner_analyzer =
@@ -1511,6 +1517,7 @@ fn build_output_stream(
     sample_rate: u32,
     voice_pitch_state: Arc<VoicePitchState>,
     looper_state: Arc<SharedLooperState>,
+    metronome_state: Arc<SharedMetronomeState>,
     error_sender: Sender<AudioWorkerMessage>,
 ) -> Result<Stream, String> {
     let channels = config.channels as usize;
@@ -1527,6 +1534,7 @@ fn build_output_stream(
             sample_rate,
             Arc::clone(&voice_pitch_state),
             Arc::clone(&looper_state),
+            Arc::clone(&metronome_state),
             error_callback,
         )
         .map_err(|error| error.to_string()),
@@ -1540,6 +1548,7 @@ fn build_output_stream(
             sample_rate,
             Arc::clone(&voice_pitch_state),
             Arc::clone(&looper_state),
+            Arc::clone(&metronome_state),
             error_callback,
         )
         .map_err(|error| error.to_string()),
@@ -1553,6 +1562,7 @@ fn build_output_stream(
             sample_rate,
             Arc::clone(&voice_pitch_state),
             Arc::clone(&looper_state),
+            Arc::clone(&metronome_state),
             error_callback,
         )
         .map_err(|error| error.to_string()),
@@ -1571,6 +1581,7 @@ fn build_output<T>(
     sample_rate: u32,
     voice_pitch_state: Arc<VoicePitchState>,
     looper_state: Arc<SharedLooperState>,
+    metronome_state: Arc<SharedMetronomeState>,
     error_callback: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream, cpal::Error>
 where
@@ -1579,6 +1590,7 @@ where
     let mut processor = RackProcessor::new(sample_rate);
     let mut voice_processor = VoiceProcessor::new(sample_rate);
     let mut looper = LooperProcessor::new(sample_rate);
+    let mut metronome = MetronomeProcessor::new(sample_rate);
     let mut guitar_alignment_delay = AlignmentDelay::default();
     let mut guitar_gain = if effect_settings.snapshot().guitar_enabled {
         1.0_f32
@@ -1635,7 +1647,9 @@ where
                     voice_period,
                 );
                 let loop_out = looper.process(guitar, voice, &looper_state);
-                let sample = soft_limit(guitar + voice + loop_out);
+                // Metronome is mixed strictly after the looper so clicks are never recorded into loops.
+                let click = metronome.process(&metronome_state);
+                let sample = soft_limit(guitar + voice + loop_out + click);
                 frame.fill(T::from_sample(sample));
             }
             looper.publish_status(&looper_state);

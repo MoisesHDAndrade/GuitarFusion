@@ -2,11 +2,13 @@ mod audio;
 mod cab;
 mod effects;
 mod looper;
+mod metronome;
 mod presets;
 
 use audio::{AudioControl, AudioDeviceList, TunerReading, TunerState};
 use effects::EffectSettings;
 use looper::{LooperAction, LooperStatus, SharedLooperState};
+use metronome::SharedMetronomeState;
 use presets::Preset;
 use serde::Serialize;
 use std::sync::Arc;
@@ -18,6 +20,7 @@ struct AudioSettings {
     effects: EffectSettings,
     tuner: Arc<TunerState>,
     looper: Arc<SharedLooperState>,
+    metronome: Arc<SharedMetronomeState>,
 }
 
 #[derive(Serialize)]
@@ -36,6 +39,7 @@ impl Default for AudioSettings {
             effects: EffectSettings::default(),
             tuner: Arc::new(TunerState::default()),
             looper: Arc::new(SharedLooperState::default()),
+            metronome: Arc::new(SharedMetronomeState::default()),
         }
     }
 }
@@ -100,6 +104,7 @@ fn start_audio(
         settings.clone(),
         Arc::clone(&state.tuner),
         Arc::clone(&state.looper),
+        Arc::clone(&state.metronome),
     )?;
     state.effects = settings;
     state.control = Some(control);
@@ -175,6 +180,19 @@ fn get_looper_status(state: State<'_, Mutex<AudioSettings>>) -> Result<LooperSta
     Ok(state.looper.status())
 }
 
+#[tauri::command]
+fn set_metronome_config(
+    enabled: bool,
+    bpm: f32,
+    beats_per_bar: u8,
+    volume: f32,
+    state: State<'_, Mutex<AudioSettings>>,
+) -> Result<(), String> {
+    let state = state.lock().map_err(|error| error.to_string())?;
+    state.metronome.set_config(enabled, bpm, beats_per_bar, volume);
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Mutex::new(AudioSettings::default()))
@@ -189,7 +207,8 @@ fn main() {
             get_tuner_reading,
             looper_action,
             set_looper_config,
-            get_looper_status
+            get_looper_status,
+            set_metronome_config
         ])
         .run(tauri::generate_context!())
         .expect("failed to run GuitarFusion");
