@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.2] - 2026-12-31
+
+### Novidades
+- Enhance guitar effects and presets (`2bedf1a`)
+- add application icons and update header logo (`be5a061`)
+
+### Refatorações
+- remove unused dependencies and optimize delay calculations in PsolaShifter (`8559cc4`)
+- remove unused application icon SVG file (`1c3f1df`)
+
 ## [0.4.0] - 2026-12-31
 
 ### Novidades

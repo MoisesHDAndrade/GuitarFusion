@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "guitarfusion"
-version = "0.4.0"
+version = "0.6.2"
 dependencies = [
  "cpal",
  "rtrb",
