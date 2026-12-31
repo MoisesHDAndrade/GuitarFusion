@@ -181,10 +181,20 @@
         </section>
 
         <section id="guitar-view" class="guitar-view" aria-labelledby="rack-title">
-          <div class="mb-2.5 flex items-center gap-3">
+          <div class="mb-2.5 flex flex-wrap items-center gap-3">
             <div>
               <p class="mb-0.5 font-mono text-[9px] text-subtle">SIGNAL CHAIN</p>
               <h2 id="rack-title" class="text-sm font-bold">Efeitos</h2>
+            </div>
+            <div class="ml-auto flex flex-wrap items-center gap-4">
+              <label class="effect-control w-28" for="guitar-tight">
+                <span>TIGHT <output id="guitar-tight-value">0%</output></span>
+                <input id="guitar-tight" class="range-control w-full" type="range" min="0" max="100" value="0" step="1" data-setting="tight" data-scale="0.01" data-unit="%" />
+              </label>
+              <div class="flex items-center gap-2">
+                <label class="effect-bypass" title="Ativar simulação de gabinete 4x12"><input id="guitar-cab" type="checkbox" aria-label="Ativar simulação de gabinete 4x12" data-setting="cab" /><span></span></label>
+                <label for="guitar-cab" class="font-mono text-[9px] text-muted">CAB 4x12</label>
+              </div>
             </div>
           </div>
 
@@ -228,7 +238,7 @@
                 <label class="effect-bypass" title="Ativar distortion"><input id="distortion-enabled" type="checkbox" aria-label="Ativar distortion" data-setting="distortion.enabled" checked /><span></span></label>
               </div>
               <div class="effect-controls">
-                <label class="effect-control" for="distortion-drive"><span>DRIVE <output id="distortion-drive-value">5.0x</output></span><input id="distortion-drive" class="range-control w-full" type="range" min="1" max="20" value="5" step="0.1" data-setting="distortion.drive" data-unit="x" /></label>
+                <label class="effect-control" for="distortion-drive"><span>DRIVE <output id="distortion-drive-value">5.0x</output></span><input id="distortion-drive" class="range-control w-full" type="range" min="1" max="60" value="5" step="0.1" data-setting="distortion.drive" data-unit="x" /></label>
               </div>
             </article>
 
@@ -249,8 +259,9 @@
                 <div><span class="effect-number">FILTER</span><h3>EQ</h3></div>
                 <label class="effect-bypass" title="Ativar equalizador"><input id="eq-enabled" type="checkbox" aria-label="Ativar equalizador" data-setting="eq.enabled" checked /><span></span></label>
               </div>
-              <div class="effect-controls two-controls">
+              <div class="effect-controls three-controls">
                 <label class="effect-control" for="guitar-bass"><span>GRAVES <output id="guitar-bass-value">50%</output></span><input id="guitar-bass" class="range-control w-full" type="range" min="0" max="100" value="50" step="1" data-setting="bass" data-scale="0.01" data-unit="%" /></label>
+                <label class="effect-control" for="guitar-mid"><span>MÉDIOS <output id="guitar-mid-value">50%</output></span><input id="guitar-mid" class="range-control w-full" type="range" min="0" max="100" value="50" step="1" data-setting="mid" data-scale="0.01" data-unit="%" /></label>
                 <label class="effect-control" for="guitar-treble"><span>AGUDOS <output id="guitar-treble-value">50%</output></span><input id="guitar-treble" class="range-control w-full" type="range" min="0" max="100" value="50" step="1" data-setting="treble" data-scale="0.01" data-unit="%" /></label>
               </div>
             </article>

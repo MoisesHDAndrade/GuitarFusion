@@ -1,8 +1,11 @@
 mod audio;
+mod cab;
 mod effects;
+mod presets;
 
 use audio::{AudioControl, AudioDeviceList, TunerReading, TunerState};
 use effects::EffectSettings;
+use presets::Preset;
 use serde::Serialize;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -31,6 +34,11 @@ impl Default for AudioSettings {
             tuner: Arc::new(TunerState::default()),
         }
     }
+}
+
+#[tauri::command]
+fn list_factory_presets() -> Vec<Preset> {
+    presets::factory_presets()
 }
 
 #[tauri::command]
@@ -132,6 +140,7 @@ fn main() {
     tauri::Builder::default()
         .manage(Mutex::new(AudioSettings::default()))
         .invoke_handler(tauri::generate_handler![
+            list_factory_presets,
             list_audio_devices,
             get_audio_status,
             start_audio,

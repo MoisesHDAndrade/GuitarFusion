@@ -34,7 +34,10 @@ const tunerNeedle = document.querySelector("#tuner-needle");
 const DEFAULT_SETTINGS = {
   outputLevel: 0.5,
   bass: 0.5,
+  mid: 0.5,
   treble: 0.5,
+  tight: 0,
+  cab: false,
   rackOrder: DEFAULT_RACK_ORDER,
   gate: { enabled: false, thresholdDb: -48 },
   eq: { enabled: true },
@@ -205,9 +208,10 @@ let displayedNotice = null;
 let lastTunerReading = null;
 let devicesSnapshot = null;
 let deviceState = "searching";
+let factoryPresets = [...BUILTIN_PRESETS];
 let currentSettings = loadSettings();
 let userPresets = loadUserPresets();
-let activePresetId = [...BUILTIN_PRESETS, ...userPresets]
+let activePresetId = [...factoryPresets, ...userPresets]
   .find((preset) => JSON.stringify(normalizeSettings(preset.settings)) === JSON.stringify(currentSettings))?.id ?? null;
 let settingsUpdateTimer;
 let tunerEnabled = false;
@@ -252,7 +256,10 @@ function normalizeSettings(value = {}) {
   const settings = {
     outputLevel: boundedNumber(value.outputLevel, defaults.outputLevel, 0, 1),
     bass: boundedNumber(value.bass, defaults.bass, 0, 1),
+    mid: boundedNumber(value.mid, defaults.mid, 0, 1),
     treble: boundedNumber(value.treble, defaults.treble, 0, 1),
+    tight: boundedNumber(value.tight, defaults.tight, 0, 1),
+    cab: Boolean(value.cab),
     rackOrder: normalizeRackOrder(value.rackOrder),
     gate: {
       enabled: Boolean(gate.enabled),
@@ -272,7 +279,7 @@ function normalizeSettings(value = {}) {
     },
     distortion: {
       enabled: Boolean(distortion.enabled),
-      drive: boundedNumber(distortion.drive, defaults.distortion.drive, 1, 20),
+      drive: boundedNumber(distortion.drive, defaults.distortion.drive, 1, 60),
     },
     fuzz: {
       enabled: Boolean(fuzz.enabled),
@@ -598,7 +605,7 @@ function sendSettingsToAudio() {
 
 function renderPresetButtons() {
   presetButtons.replaceChildren();
-  for (const preset of [...BUILTIN_PRESETS, ...userPresets]) {
+  for (const preset of [...factoryPresets, ...userPresets]) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "preset-button";
@@ -606,6 +613,33 @@ function renderPresetButtons() {
     button.classList.toggle("is-active", preset.id === activePresetId);
     button.addEventListener("click", () => applyPreset(preset));
     presetButtons.append(button);
+  }
+}
+
+async function loadFactoryPresets() {
+  try {
+    const rustPresets = await invoke("list_factory_presets");
+    if (!Array.isArray(rustPresets) || !rustPresets.length) return;
+    const merged = [...BUILTIN_PRESETS];
+    for (const preset of rustPresets) {
+      const slug = preset.name.toLocaleLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const entry = {
+        id: `factory:cab:${slug}`,
+        name: preset.name,
+        settings: normalizeSettings(preset.settings),
+      };
+      const existingIndex = merged.findIndex(
+        (item) => item.name.toLocaleLowerCase() === preset.name.toLocaleLowerCase(),
+      );
+      if (existingIndex >= 0) merged[existingIndex] = entry;
+      else merged.push(entry);
+    }
+    factoryPresets = merged;
+    activePresetId = [...factoryPresets, ...userPresets]
+      .find((preset) => JSON.stringify(normalizeSettings(preset.settings)) === JSON.stringify(currentSettings))?.id ?? null;
+    renderPresetButtons();
+  } catch {
+    // Keep built-in frontend presets if backend presets are unavailable.
   }
 }
 
@@ -932,6 +966,7 @@ for (const control of document.querySelectorAll("[data-setting]:not([type=checkb
 }
 
 async function initializeAudio() {
+  await loadFactoryPresets();
   let startupError;
   try {
     const status = await invoke("get_audio_status");

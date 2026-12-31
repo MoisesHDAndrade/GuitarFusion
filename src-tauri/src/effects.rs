@@ -1,3 +1,4 @@
+use crate::cab::{Biquad, Cab};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -44,6 +45,9 @@ pub struct EffectSettings {
     pub output_level: f32,
     pub bass: f32,
     pub treble: f32,
+    pub mid: f32,
+    pub tight: f32,
+    pub cab: bool,
     pub rack_order: [RackEffect; 9],
     pub gate: GateSettings,
     pub eq: EqSettings,
@@ -63,6 +67,9 @@ impl Default for EffectSettings {
             output_level: 0.5,
             bass: 0.5,
             treble: 0.5,
+            mid: 0.5,
+            tight: 0.0,
+            cab: false,
             rack_order: DEFAULT_RACK_ORDER,
             gate: GateSettings::default(),
             eq: EqSettings::default(),
@@ -95,6 +102,8 @@ impl EffectSettings {
             self.output_level,
             self.bass,
             self.treble,
+            self.mid,
+            self.tight,
             self.gate.threshold_db,
             self.compressor.threshold_db,
             self.compressor.ratio,
@@ -135,13 +144,15 @@ impl EffectSettings {
         self.output_level = self.output_level.clamp(0.0, 1.0);
         self.bass = self.bass.clamp(0.0, 1.0);
         self.treble = self.treble.clamp(0.0, 1.0);
+        self.mid = self.mid.clamp(0.0, 1.0);
+        self.tight = self.tight.clamp(0.0, 1.0);
         self.gate.threshold_db = self.gate.threshold_db.clamp(-80.0, 0.0);
         self.compressor.threshold_db = self.compressor.threshold_db.clamp(-36.0, 0.0);
         self.compressor.ratio = self.compressor.ratio.clamp(1.0, 12.0);
         self.overdrive.drive = self.overdrive.drive.clamp(1.0, 30.0);
         self.overdrive.tone = self.overdrive.tone.clamp(0.0, 1.0);
         self.overdrive.level = self.overdrive.level.clamp(0.0, 2.0);
-        self.distortion.drive = self.distortion.drive.clamp(1.0, 20.0);
+        self.distortion.drive = self.distortion.drive.clamp(1.0, 60.0);
         self.fuzz.drive = self.fuzz.drive.clamp(1.0, 30.0);
         self.fuzz.tone = self.fuzz.tone.clamp(0.0, 1.0);
         self.fuzz.level = self.fuzz.level.clamp(0.0, 2.0);
@@ -371,6 +382,9 @@ pub struct SharedEffectSettings {
     output_level: AtomicU32,
     bass: AtomicU32,
     treble: AtomicU32,
+    mid: AtomicU32,
+    tight: AtomicU32,
+    cab: AtomicBool,
     rack_order: AtomicU64,
     gate_enabled: AtomicBool,
     gate_threshold_db: AtomicU32,
@@ -536,6 +550,9 @@ impl SharedEffectSettings {
             output_level: AtomicU32::new(0),
             bass: AtomicU32::new(0),
             treble: AtomicU32::new(0),
+            mid: AtomicU32::new(0),
+            tight: AtomicU32::new(0),
+            cab: AtomicBool::new(false),
             rack_order: AtomicU64::new(encode_rack_order(DEFAULT_RACK_ORDER)),
             gate_enabled: AtomicBool::new(false),
             gate_threshold_db: AtomicU32::new(0),
@@ -576,6 +593,10 @@ impl SharedEffectSettings {
         self.bass.store(settings.bass.to_bits(), Ordering::Relaxed);
         self.treble
             .store(settings.treble.to_bits(), Ordering::Relaxed);
+        self.mid.store(settings.mid.to_bits(), Ordering::Relaxed);
+        self.tight
+            .store(settings.tight.to_bits(), Ordering::Relaxed);
+        self.cab.store(settings.cab, Ordering::Relaxed);
         self.rack_order
             .store(encode_rack_order(settings.rack_order), Ordering::Relaxed);
         self.gate_enabled
@@ -642,6 +663,9 @@ impl SharedEffectSettings {
             output_level: load_float(&self.output_level),
             bass: load_float(&self.bass),
             treble: load_float(&self.treble),
+            mid: load_float(&self.mid),
+            tight: load_float(&self.tight),
+            cab: self.cab.load(Ordering::Relaxed),
             rack_order: decode_rack_order(self.rack_order.load(Ordering::Relaxed)),
             gate_enabled: self.gate_enabled.load(Ordering::Relaxed),
             gate_threshold: 10.0_f32.powf(load_float(&self.gate_threshold_db) / 20.0),
@@ -684,6 +708,9 @@ pub struct EffectSnapshot {
     output_level: f32,
     bass: f32,
     treble: f32,
+    mid: f32,
+    tight: f32,
+    cab: bool,
     rack_order: [RackEffect; 9],
     gate_enabled: bool,
     gate_threshold: f32,
@@ -716,10 +743,14 @@ pub struct EffectSnapshot {
 }
 
 pub struct EffectsProcessor {
+    cab: Cab,
+    cab_mix: f32,
+    mid_filter: Biquad,
+    mid_value: f32,
+    od_low_state: f32,
     sample_rate: f32,
     bass_smoothing: f32,
     treble_smoothing: f32,
-    distortion_bass_smoothing: f32,
     bass_state: f32,
     treble_state: f32,
     distortion_bass_state: f32,
@@ -751,7 +782,11 @@ impl EffectsProcessor {
             sample_rate,
             bass_smoothing: 1.0 - (-TAU * 180.0 / sample_rate).exp(),
             treble_smoothing: 1.0 - (-TAU * 2500.0 / sample_rate).exp(),
-            distortion_bass_smoothing: 1.0 - (-TAU * 100.0 / sample_rate).exp(),
+            cab: Cab::new(sample_rate),
+            cab_mix: 0.0,
+            mid_filter: Biquad::peak(sample_rate, 650.0, 0.8, 0.0),
+            mid_value: 0.5,
+            od_low_state: 0.0,
             bass_state: 0.0,
             treble_state: 0.0,
             distortion_bass_state: 0.0,
@@ -780,7 +815,14 @@ impl EffectsProcessor {
     }
 
     pub fn process(&mut self, mut sample: f32, settings: EffectSnapshot) -> f32 {
-        for effect in settings.rack_order {
+        // O gabinete entra depois do último estágio de timbre/ganho.
+        let cab_after = settings.rack_order.iter().rposition(|e| {
+            matches!(
+                e,
+                RackEffect::Overdrive | RackEffect::Distortion | RackEffect::Fuzz | RackEffect::Eq
+            )
+        });
+        for (position, effect) in settings.rack_order.into_iter().enumerate() {
             let input = sample;
             let (wet, enabled) = match effect {
                 RackEffect::Gate => (self.process_gate(sample, settings), true),
@@ -794,7 +836,14 @@ impl EffectsProcessor {
                 ),
                 RackEffect::Overdrive => {
                     let gain = 1.0 + settings.overdrive_drive * 1.2;
-                    let driven = (sample * gain).tanh();
+                    let low_cut = 1.0 - (-TAU * 720.0 * settings.tight / self.sample_rate).exp();
+                    self.od_low_state += (sample - self.od_low_state) * low_cut;
+                    let shaped = if settings.tight > 0.0 {
+                        sample - self.od_low_state
+                    } else {
+                        sample
+                    };
+                    let driven = (shaped * gain).tanh();
                     let cutoff_hz = 700.0 + settings.overdrive_tone * 10_500.0;
                     let smoothing = 1.0 - (-TAU * cutoff_hz / self.sample_rate).exp();
                     self.overdrive_tone_state += (driven - self.overdrive_tone_state) * smoothing;
@@ -804,8 +853,9 @@ impl EffectsProcessor {
                     )
                 }
                 RackEffect::Distortion => {
-                    self.distortion_bass_state +=
-                        (sample - self.distortion_bass_state) * self.distortion_bass_smoothing;
+                    let cutoff = 100.0 + settings.tight * 500.0;
+                    let smoothing = 1.0 - (-TAU * cutoff / self.sample_rate).exp();
+                    self.distortion_bass_state += (sample - self.distortion_bass_state) * smoothing;
                     let gain = settings.distortion_drive;
                     (
                         ((sample - self.distortion_bass_state) * gain).tanh() / gain.sqrt().sqrt(),
@@ -830,12 +880,22 @@ impl EffectsProcessor {
                     self.treble_state += (sample - self.treble_state) * self.treble_smoothing;
                     let bass_gain = (settings.bass - 0.5) * 1.5;
                     let treble_gain = (settings.treble - 0.5) * 1.5;
-                    (
-                        sample
-                            + self.bass_state * bass_gain
-                            + (sample - self.treble_state) * treble_gain,
-                        settings.eq_enabled,
-                    )
+                    let mut shaped = sample
+                        + self.bass_state * bass_gain
+                        + (sample - self.treble_state) * treble_gain;
+                    if settings.mid != self.mid_value {
+                        self.mid_value = settings.mid;
+                        self.mid_filter.retune(Biquad::peak(
+                            self.sample_rate,
+                            650.0,
+                            0.8,
+                            (settings.mid - 0.5) * 24.0,
+                        ));
+                    }
+                    if (settings.mid - 0.5).abs() > 0.001 {
+                        shaped = self.mid_filter.process(shaped);
+                    }
+                    (shaped, settings.eq_enabled)
                 }
                 RackEffect::Chorus => (
                     self.process_chorus(sample, settings),
@@ -855,6 +915,16 @@ impl EffectsProcessor {
                 *mix = target;
             }
             sample = input + (wet - input) * *mix;
+            if Some(position) == cab_after {
+                let target = if settings.cab { 1.0 } else { 0.0 };
+                if self.effect_mix_initialized {
+                    self.cab_mix += (target - self.cab_mix) * self.bypass_smoothing;
+                } else {
+                    self.cab_mix = target;
+                }
+                let speaker = self.cab.process(sample);
+                sample += (speaker - sample) * self.cab_mix;
+            }
         }
         self.effect_mix_initialized = true;
         soft_limit(sample * settings.output_level)
@@ -989,13 +1059,170 @@ impl RackProcessor {
     }
 }
 
+struct PsolaShifter {
+    buffer: Vec<f32>,
+    write_pos: usize,
+    sample_rate: f32,
+    window: f32,
+    min_delay: f32,
+    max_delay: f32,
+    phase: f32,
+    delay_a: f32,
+    delay_b: f32,
+}
+
+impl PsolaShifter {
+    fn new(sample_rate: f32) -> Self {
+        let len = ((sample_rate * 0.1).ceil() as usize)
+            .next_power_of_two()
+            .max(4096);
+        let window = (sample_rate * 0.020).clamp(256.0, (len / 2) as f32);
+        let min_delay = 8.0;
+        let max_delay = (len as f32) - 8.0;
+        Self {
+            buffer: vec![0.0; len],
+            write_pos: 0,
+            sample_rate,
+            window,
+            min_delay,
+            max_delay,
+            phase: 0.0,
+            delay_a: min_delay + window * 0.5,
+            delay_b: min_delay + window * 0.5,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.buffer.fill(0.0);
+        self.write_pos = 0;
+        self.phase = 0.0;
+        self.delay_a = self.min_delay + self.window * 0.5;
+        self.delay_b = self.min_delay + self.window * 0.5;
+    }
+
+    fn push_only(&mut self, input: f32) {
+        let len = self.buffer.len();
+        self.buffer[self.write_pos] = input;
+        self.write_pos = (self.write_pos + 1) % len;
+    }
+
+    fn process(&mut self, input: f32, semitones: f32, period_samples: f32) -> f32 {
+        let write_index = self.write_pos;
+        self.push_only(input);
+
+        let ratio = 2.0_f32.powf(semitones / 12.0);
+        let drift = 1.0 - ratio;
+
+        let s_a = read_delay(&self.buffer, write_index, self.delay_a);
+        let s_b = read_delay(&self.buffer, write_index, self.delay_b);
+        let w_a = 0.5 - 0.5 * (TAU * self.phase).cos();
+        let w_b = 1.0 - w_a;
+        let output = w_a * s_a + w_b * s_b;
+
+        if drift.abs() > 1.0e-5 {
+            let prev_phase = self.phase;
+            self.phase = (self.phase + drift.abs() / self.window) % 1.0;
+            self.delay_a = (self.delay_a + drift).clamp(self.min_delay, self.max_delay);
+            self.delay_b = (self.delay_b + drift).clamp(self.min_delay, self.max_delay);
+
+            // Tap A crosses weight == 0 when phase wraps from <1 to >=0.
+            if self.phase < prev_phase {
+                self.delay_a = self.align_reset_delay(self.delay_b, write_index, drift < 0.0, period_samples);
+            }
+            // Tap B crosses weight == 0 when phase crosses 0.5.
+            if prev_phase < 0.5 && self.phase >= 0.5 {
+                self.delay_b = self.align_reset_delay(self.delay_a, write_index, drift < 0.0, period_samples);
+            }
+        }
+
+        output
+    }
+
+    fn align_reset_delay(
+        &self,
+        reference_delay: f32,
+        write_index: usize,
+        pitch_up: bool,
+        period_samples: f32,
+    ) -> f32 {
+        let target = if pitch_up {
+            (reference_delay + self.window * 0.5).min(self.max_delay - 4.0)
+        } else {
+            (reference_delay - self.window * 0.5).max(self.min_delay + 4.0)
+        };
+
+        let period = if period_samples >= 32.0 && period_samples <= self.window * 0.75 {
+            period_samples
+        } else {
+            self.estimate_local_period(write_index, reference_delay)
+        };
+
+        if period > 0.0 {
+            let step = if pitch_up { period } else { -period };
+            let mut best = reference_delay + step;
+            let mut best_dist = (best - target).abs();
+            for mult in 2..=12 {
+                let candidate = reference_delay + step * mult as f32;
+                if candidate < self.min_delay || candidate > self.max_delay {
+                    break;
+                }
+                let dist = (candidate - target).abs();
+                if dist < best_dist {
+                    best = candidate;
+                    best_dist = dist;
+                }
+            }
+            best.clamp(self.min_delay, self.max_delay)
+        } else {
+            target.clamp(self.min_delay, self.max_delay)
+        }
+    }
+
+    fn estimate_local_period(&self, write_index: usize, reference_delay: f32) -> f32 {
+        let min_lag = (self.sample_rate / 700.0).floor() as usize;
+        let max_lag = ((self.sample_rate / 80.0).ceil() as usize).min((self.window * 0.6) as usize);
+        if max_lag <= min_lag + 4 {
+            return 0.0;
+        }
+        let mut best_lag = 0usize;
+        let mut best_err = f32::INFINITY;
+        let mut energy = 0.0_f32;
+        for k in 0..16 {
+            let s = read_delay(&self.buffer, write_index, reference_delay + k as f32 * 2.0);
+            energy += s * s;
+        }
+        if energy < 1.0e-5 {
+            return 0.0;
+        }
+        for lag in (min_lag..=max_lag).step_by(2) {
+            let mut err = 0.0_f32;
+            for k in 0..16 {
+                let a = read_delay(&self.buffer, write_index, reference_delay + k as f32 * 2.0);
+                let b = read_delay(
+                    &self.buffer,
+                    write_index,
+                    reference_delay + lag as f32 + k as f32 * 2.0,
+                );
+                let diff = a - b;
+                err += diff * diff;
+            }
+            if err < best_err {
+                best_err = err;
+                best_lag = lag;
+            }
+        }
+        if best_err < energy * 0.35 {
+            best_lag as f32
+        } else {
+            0.0
+        }
+    }
+}
+
 pub struct VoiceProcessor {
     sample_rate: f32,
-    shifter: pitch_shift::Shifter<Box<pitch_shift::RawState>>,
+    shifter: PsolaShifter,
     autotune_active: bool,
-    block_index: usize,
-    input_block: [f32; 128],
-    output_block: [f32; 128],
     smoothed_correction: f32,
     compressor_gain: f32,
     chorus_phase: f32,
@@ -1010,19 +1237,12 @@ pub struct VoiceProcessor {
 impl VoiceProcessor {
     pub fn new(sample_rate: u32) -> Self {
         let sample_rate = sample_rate as f32;
-        let state: Box<pitch_shift::RawState> = vec![0.0; pitch_shift::TOTAL_F32]
-            .into_boxed_slice()
-            .try_into()
-            .expect("pitch shifter state has a fixed size");
         let comb_sizes = [0.0297, 0.0371, 0.0411, 0.0437];
         let allpass_sizes = [0.005, 0.0017];
         Self {
             sample_rate,
-            shifter: pitch_shift::Shifter::new(state),
+            shifter: PsolaShifter::new(sample_rate),
             autotune_active: false,
-            block_index: 0,
-            input_block: [0.0; 128],
-            output_block: [0.0; 128],
             smoothed_correction: 0.0,
             compressor_gain: 1.0,
             chorus_phase: 0.0,
@@ -1045,59 +1265,46 @@ impl VoiceProcessor {
         settings: VoiceEffectSnapshot,
         correction_semitones: f32,
     ) -> f32 {
+        self.process_with_period(input, settings, correction_semitones, 0.0)
+    }
+
+    pub fn process_with_period(
+        &mut self,
+        input: f32,
+        settings: VoiceEffectSnapshot,
+        correction_semitones: f32,
+        period_samples: f32,
+    ) -> f32 {
         if !settings.enabled {
-            self.block_index = 0;
             self.autotune_active = false;
-            self.output_block.fill(0.0);
             self.smoothed_correction = 0.0;
+            self.shifter.reset();
             return 0.0;
         }
 
         if settings.autotune != self.autotune_active {
-            self.output_block.fill(0.0);
             if !settings.autotune {
                 self.smoothed_correction = 0.0;
             }
             self.autotune_active = settings.autotune;
         }
 
-        let output = if settings.autotune {
-            self.output_block[self.block_index]
+        let gained = soft_limit(input * settings.input_gain);
+        let signal = if settings.autotune {
+            let target_correction =
+                (correction_semitones * settings.tune_strength).clamp(-2.0, 2.0);
+            let time_constant = 0.055 - settings.tune_strength * 0.043;
+            let smoothing = 1.0 - (-1.0 / (self.sample_rate * time_constant)).exp();
+            self.smoothed_correction += (target_correction - self.smoothed_correction) * smoothing;
+            self.shifter
+                .process(gained, self.smoothed_correction, period_samples)
         } else {
-            self.process_effects(input * settings.input_gain, settings)
+            self.smoothed_correction = 0.0;
+            self.shifter.push_only(gained);
+            gained
         };
-        self.input_block[self.block_index] = input * settings.input_gain;
-        self.block_index += 1;
-        if self.block_index == self.input_block.len() {
-            let correction = if settings.autotune {
-                let target_correction =
-                    (correction_semitones * settings.tune_strength).clamp(-2.0, 2.0);
-                let smoothing = 1.0 - (-128.0 / (self.sample_rate * 0.04)).exp();
-                self.smoothed_correction +=
-                    (target_correction - self.smoothed_correction) * smoothing;
-                self.smoothed_correction
-            } else {
-                self.smoothed_correction = 0.0;
-                0.0
-            };
-            let shifted = self.shifter.shift(
-                &self.input_block,
-                correction,
-                self.output_block.len(),
-                self.sample_rate,
-            );
-            if settings.autotune {
-                let mut block = [0.0; 128];
-                block.copy_from_slice(shifted);
-                for (index, sample) in block.iter().enumerate() {
-                    self.output_block[index] = self.process_effects(*sample, settings);
-                }
-            } else {
-                self.output_block.fill(0.0);
-            }
-            self.block_index = 0;
-        }
-        output
+
+        self.process_effects(signal, settings)
     }
 
     fn process_effects(&mut self, mut sample: f32, settings: VoiceEffectSnapshot) -> f32 {
@@ -1156,7 +1363,7 @@ impl VoiceProcessor {
             sample = sample * (1.0 - settings.reverb_mix) + wet * settings.reverb_mix;
         }
 
-        sample * settings.output_level
+        soft_limit(sample * settings.output_level)
     }
 }
 
@@ -1754,5 +1961,54 @@ mod tests {
             tail += processor.process(0.0, snapshot).abs();
         }
         assert!(tail > 0.01);
+    }
+
+    #[test]
+    fn cab_simulation_attenuates_harsh_highs_and_sub_bass() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        let dry_high = rms(&sine_output(&settings, 9000.0, 0.1));
+        let dry_mid = rms(&sine_output(&settings, 1000.0, 0.1));
+
+        settings.cab = true;
+        let cab_high = rms(&sine_output(&settings, 9000.0, 0.1));
+        let cab_mid = rms(&sine_output(&settings, 1000.0, 0.1));
+        assert!(cab_high < dry_high * 0.3);
+        assert!(cab_mid > dry_mid * 0.5);
+    }
+
+    #[test]
+    fn mid_and_tight_shape_eq_and_pre_gain_lows() {
+        let mut settings = EffectSettings::default();
+        settings.output_level = 1.0;
+        settings.mid = 0.0;
+        let cut_mid = rms(&sine_output(&settings, 650.0, 0.1));
+        settings.mid = 1.0;
+        let boost_mid = rms(&sine_output(&settings, 650.0, 0.1));
+        assert!(boost_mid > cut_mid * 4.0);
+
+        let mut od = EffectSettings::default();
+        od.output_level = 1.0;
+        od.overdrive.enabled = true;
+        od.overdrive.drive = 1.0;
+        od.tight = 0.0;
+        let loose_low = rms(&sine_output(&od, 80.0, 0.1));
+        od.tight = 1.0;
+        let tight_low = rms(&sine_output(&od, 80.0, 0.1));
+        assert!(tight_low < loose_low * 0.5);
+    }
+
+    #[test]
+    fn factory_presets_are_valid_and_use_cab() {
+        let presets = crate::presets::factory_presets();
+        assert!(!presets.is_empty());
+        for preset in presets {
+            assert!(preset.settings.cab, "preset {} should enable cab", preset.name);
+            assert!(
+                preset.settings.normalized().is_ok(),
+                "preset {} failed normalization",
+                preset.name
+            );
+        }
     }
 }

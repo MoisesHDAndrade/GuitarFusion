@@ -1,6 +1,9 @@
 //! Presets de fábrica. Exigem os campos `mid`, `tight` e `cab`.
 use crate::effects::{EffectSettings, RackEffect};
+use serde::Serialize;
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Preset {
     pub name: &'static str,
     pub settings: EffectSettings,

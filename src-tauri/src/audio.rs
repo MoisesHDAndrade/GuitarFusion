@@ -91,6 +91,7 @@ impl TunerState {
 struct VoicePitchState {
     enabled: AtomicBool,
     correction_semitones: AtomicU32,
+    period_samples: AtomicU32,
     scale_root: AtomicU32,
     scale_mode: AtomicU32,
 }
@@ -106,11 +107,17 @@ impl VoicePitchState {
         if !enabled {
             self.correction_semitones
                 .store(0.0_f32.to_bits(), Ordering::Relaxed);
+            self.period_samples
+                .store(0.0_f32.to_bits(), Ordering::Relaxed);
         }
     }
 
     fn correction(&self) -> f32 {
         f32::from_bits(self.correction_semitones.load(Ordering::Relaxed))
+    }
+
+    fn period_samples(&self) -> f32 {
+        f32::from_bits(self.period_samples.load(Ordering::Relaxed))
     }
 }
 
@@ -605,6 +612,9 @@ impl AudioEngine {
         let tuner_analyzer =
             TunerAnalyzer::spawn(tuner_consumer, input_supported.sample_rate(), tuner_state)?;
 
+        output_stream
+            .play()
+            .map_err(|error| format!("Could not start output stream: {error}"))?;
         input_stream
             .play()
             .map_err(|error| format!("Could not start input stream: {error}"))?;
@@ -613,9 +623,6 @@ impl AudioEngine {
                 .play()
                 .map_err(|error| format!("Could not start voice input stream: {error}"))?;
         }
-        output_stream
-            .play()
-            .map_err(|error| format!("Could not start output stream: {error}"))?;
 
         Ok(Self {
             _input_stream: input_stream,
@@ -1025,6 +1032,9 @@ impl VoicePitchAnalyzer {
                 let hop_size = window_size / 4;
                 let mut samples = Vec::with_capacity(window_size);
                 let mut target_hold = PitchTargetHold::default();
+                let hp_alpha = (-std::f32::consts::TAU * 45.0 / sample_rate as f32).exp();
+                let mut hp_prev_in = 0.0_f32;
+                let mut hp_prev_out = 0.0_f32;
 
                 loop {
                     if stop_receiver.try_recv().is_ok() {
@@ -1034,16 +1044,37 @@ impl VoicePitchAnalyzer {
                         samples.clear();
                         while consumer.pop().is_ok() {}
                         target_hold.reset();
+                        hp_prev_in = 0.0;
+                        hp_prev_out = 0.0;
                         state
                             .correction_semitones
+                            .store(0.0_f32.to_bits(), Ordering::Relaxed);
+                        state
+                            .period_samples
                             .store(0.0_f32.to_bits(), Ordering::Relaxed);
                         thread::sleep(Duration::from_millis(20));
                         continue;
                     }
 
+                    // Keep pitch tracking locked to the most recent vocal audio.
+                    let backlog = consumer.slots();
+                    if backlog > window_size * 2 {
+                        for _ in 0..(backlog - window_size) {
+                            if consumer.pop().is_err() {
+                                break;
+                            }
+                        }
+                        samples.clear();
+                    }
+
                     while samples.len() < window_size {
                         match consumer.pop() {
-                            Ok(sample) => samples.push(sample),
+                            Ok(raw) => {
+                                let filtered = hp_alpha * (hp_prev_out + raw - hp_prev_in);
+                                hp_prev_in = raw;
+                                hp_prev_out = filtered;
+                                samples.push(filtered);
+                            }
                             Err(_) => {
                                 thread::sleep(Duration::from_millis(5));
                                 break;
@@ -1056,15 +1087,15 @@ impl VoicePitchAnalyzer {
 
                     let root = state.scale_root.load(Ordering::Relaxed) as u8;
                     let mode = state.scale_mode.load(Ordering::Relaxed) as u8;
-                    let correction = target_hold.update(estimate_scale_correction(
-                        &samples,
-                        sample_rate,
-                        root,
-                        mode,
-                    ));
+                    let analysis = estimate_voice_pitch(&samples, sample_rate, root, mode);
+                    let correction = target_hold.update(analysis.map(|(corr, _)| corr));
+                    let period = analysis.map(|(_, period)| period).unwrap_or(0.0);
                     state
                         .correction_semitones
                         .store(correction.to_bits(), Ordering::Relaxed);
+                    state
+                        .period_samples
+                        .store(period.to_bits(), Ordering::Relaxed);
                     samples.copy_within(hop_size.., 0);
                     samples.truncate(window_size - hop_size);
                 }
@@ -1176,17 +1207,17 @@ pub(crate) fn estimate_pitch(samples: &[f32], sample_rate: u32) -> Option<TunerR
     })
 }
 
-fn estimate_scale_correction(
+fn estimate_voice_pitch(
     samples: &[f32],
     sample_rate: u32,
     scale_root: u8,
     scale_mode: u8,
-) -> Option<f32> {
+) -> Option<(f32, f32)> {
     const MAJOR_SCALE: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
     const MINOR_SCALE: [i32; 7] = [0, 2, 3, 5, 7, 8, 10];
 
     let reading = estimate_pitch(samples, sample_rate)?;
-    if reading.confidence < 0.45 {
+    if reading.confidence < 0.82 {
         return None;
     }
     let frequency = reading.frequency_hz?;
@@ -1212,7 +1243,21 @@ fn estimate_scale_correction(
         }
     }
 
-    closest.map(|(note, _)| (note as f32 - midi_pitch).clamp(-2.0, 2.0))
+    closest.map(|(note, _)| {
+        (
+            (note as f32 - midi_pitch).clamp(-2.0, 2.0),
+            sample_rate as f32 / frequency,
+        )
+    })
+}
+
+fn estimate_scale_correction(
+    samples: &[f32],
+    sample_rate: u32,
+    scale_root: u8,
+    scale_mode: u8,
+) -> Option<f32> {
+    estimate_voice_pitch(samples, sample_rate, scale_root, scale_mode).map(|(corr, _)| corr)
 }
 
 #[cfg(test)]
@@ -1430,6 +1475,24 @@ mod tests {
             "Scarlett Solo USB • Instrumento (Input 2)"
         );
     }
+
+    #[test]
+    fn ring_backlog_trims_drift_without_touching_normal_jitter() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::new(16_384);
+        for index in 0..500 {
+            producer.push(index as f32).unwrap();
+        }
+        assert_eq!(super::trim_ring_backlog(&mut consumer, 256, 48_000), 0);
+        assert_eq!(consumer.slots(), 500);
+
+        for index in 500..4000 {
+            producer.push(index as f32).unwrap();
+        }
+        let dropped = super::trim_ring_backlog(&mut consumer, 256, 48_000);
+        assert!(dropped > 3000);
+        assert_eq!(consumer.slots(), 384);
+        assert_eq!(consumer.pop().unwrap(), (4000 - 384) as f32);
+    }
 }
 
 fn build_output_stream(
@@ -1510,16 +1573,23 @@ where
         move |data: &mut [T], _| {
             let settings = effect_settings.snapshot();
             let voice_settings = settings.voice;
+            let frames = data.len() / channels;
+            trim_ring_backlog(&mut consumer, frames, sample_rate);
+            trim_ring_backlog(&mut voice_consumer, frames, sample_rate);
+
+            let voice_correction = voice_pitch_state.correction();
+            let voice_period = voice_pitch_state.period_samples();
 
             for frame in data.chunks_mut(channels) {
                 let input = sanitize_audio_input(consumer.pop().unwrap_or(0.0));
                 let guitar = processor.process(input, settings);
                 let guitar = guitar_alignment_delay
                     .process(guitar, voice_settings.enabled && voice_settings.autotune);
-                let voice = voice_processor.process(
+                let voice = voice_processor.process_with_period(
                     sanitize_audio_input(voice_consumer.pop().unwrap_or(0.0)),
                     voice_settings,
-                    voice_pitch_state.correction(),
+                    voice_correction,
+                    voice_period,
                 );
                 let sample = soft_limit(guitar + voice);
                 frame.fill(T::from_sample(sample));
@@ -1528,6 +1598,24 @@ where
         error_callback,
         None,
     )
+}
+
+fn trim_ring_backlog(consumer: &mut Consumer<f32>, frames: usize, sample_rate: u32) -> usize {
+    if frames == 0 {
+        return 0;
+    }
+    let target = (frames + (frames / 2).max(64)).max(sample_rate as usize / 200);
+    let max_buffered = (target * 2).max(frames * 3);
+    let available = consumer.slots();
+    if available <= max_buffered {
+        return 0;
+    }
+    let drop_count = available - target;
+    let mut dropped = 0;
+    while dropped < drop_count && consumer.pop().is_ok() {
+        dropped += 1;
+    }
+    dropped
 }
 
 fn sanitize_audio_input(sample: f32) -> f32 {
@@ -1539,7 +1627,7 @@ fn sanitize_audio_input(sample: f32) -> f32 {
 }
 
 struct AlignmentDelay {
-    samples: [f32; 1024],
+    samples: [f32; 480],
     index: usize,
     enabled: bool,
 }
@@ -1547,7 +1635,7 @@ struct AlignmentDelay {
 impl Default for AlignmentDelay {
     fn default() -> Self {
         Self {
-            samples: [0.0; 1024],
+            samples: [0.0; 480],
             index: 0,
             enabled: false,
         }
