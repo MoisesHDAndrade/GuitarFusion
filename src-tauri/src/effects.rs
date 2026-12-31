@@ -1238,9 +1238,6 @@ pub struct VoiceProcessor {
     shifter: PsolaShifter,
     autotune_active: bool,
     smoothed_correction: f32,
-    hp_alpha: f32,
-    hp_prev_in: f32,
-    hp_prev_out: f32,
     fade_in_gain: f32,
     fade_in_step: f32,
     compressor_gain: f32,
@@ -1263,9 +1260,6 @@ impl VoiceProcessor {
             shifter: PsolaShifter::new(sample_rate),
             autotune_active: false,
             smoothed_correction: 0.0,
-            hp_alpha: (-TAU * 75.0 / sample_rate).exp(),
-            hp_prev_in: 0.0,
-            hp_prev_out: 0.0,
             fade_in_gain: 0.0,
             fade_in_step: 1.0 / (sample_rate * 0.04).max(1.0),
             compressor_gain: 1.0,
@@ -1302,8 +1296,6 @@ impl VoiceProcessor {
         if !settings.enabled {
             self.autotune_active = false;
             self.smoothed_correction = 0.0;
-            self.hp_prev_in = 0.0;
-            self.hp_prev_out = 0.0;
             self.fade_in_gain = 0.0;
             self.shifter.reset();
             return 0.0;
@@ -1317,15 +1309,8 @@ impl VoiceProcessor {
         }
 
         let clean_input = if input.is_finite() { input } else { 0.0 };
-        let highpassed = self.hp_alpha * (self.hp_prev_out + clean_input - self.hp_prev_in);
-        self.hp_prev_in = clean_input;
-        self.hp_prev_out = if highpassed.is_finite() {
-            highpassed
-        } else {
-            0.0
-        };
         self.fade_in_gain = (self.fade_in_gain + self.fade_in_step).min(1.0);
-        let gained = soft_limit(self.hp_prev_out * settings.input_gain * self.fade_in_gain);
+        let gained = soft_limit(clean_input * settings.input_gain * self.fade_in_gain);
 
         let safe_correction = if correction_semitones.is_finite() {
             correction_semitones

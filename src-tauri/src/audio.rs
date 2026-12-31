@@ -1569,6 +1569,9 @@ where
     let mut voice_processor = VoiceProcessor::new(sample_rate);
     let mut guitar_alignment_delay = AlignmentDelay::default();
     let mut last_voice_input = 0.0_f32;
+    let voice_hp_alpha = (-std::f32::consts::TAU * 75.0 / sample_rate as f32).exp();
+    let mut voice_hp_prev_in = 0.0_f32;
+    let mut voice_hp_prev_out = 0.0_f32;
     device.build_output_stream(
         config.clone(),
         move |data: &mut [T], _| {
@@ -1595,8 +1598,12 @@ where
                         last_voice_input
                     }
                 };
+                let voice_hp =
+                    voice_hp_alpha * (voice_hp_prev_out + voice_raw - voice_hp_prev_in);
+                voice_hp_prev_in = voice_raw;
+                voice_hp_prev_out = if voice_hp.is_finite() { voice_hp } else { 0.0 };
                 let voice = voice_processor.process_with_period(
-                    voice_raw,
+                    voice_hp_prev_out,
                     voice_settings,
                     voice_correction,
                     voice_period,

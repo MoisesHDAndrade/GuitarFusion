@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { createI18n } from "./i18n.js";
 import { DEFAULT_RACK_ORDER, moveRackEffect, normalizeRackOrder, normalizeRackSelection, normalizeVoiceSelection } from "./rack.js";
@@ -6,7 +7,11 @@ const languageSelect = document.querySelector("#language-select");
 const LANGUAGE_STORAGE_KEY = "guitarfusion.language";
 const i18n = createI18n(document.body, localStorage.getItem(LANGUAGE_STORAGE_KEY));
 const t = i18n.t;
-document.querySelector("#app-version").textContent = `v${__APP_VERSION__}`;
+const appVersion = document.querySelector("#app-version");
+appVersion.textContent = `v${__APP_VERSION__}`;
+getVersion().then((version) => {
+  appVersion.textContent = `v${version}`;
+}).catch(() => {});
 languageSelect.value = localStorage.getItem(LANGUAGE_STORAGE_KEY) === "en" ? "en" : "pt-BR";
 i18n.apply(languageSelect.value);
 const inputSelect = document.querySelector("#input-device");
