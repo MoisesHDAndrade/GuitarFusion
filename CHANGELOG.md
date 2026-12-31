@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.0] - 2026-12-31
+
+### Novidades
+- add dedicated looper overdub control and layer tracking (`f2a1210`)
+
 ## [1.0.0] - 2026-12-31
 
 ### Atualizações principais
