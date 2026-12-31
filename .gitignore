@@ -3,6 +3,7 @@
 /node_modules
 /dist
 /src-tauri/gen/schemas
+/PROMPT.md
 
 # Local configuration and logs
 .env
