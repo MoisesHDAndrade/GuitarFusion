@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.3.1] - 2026-12-31
+
+### Refatorações
+- replace ring buffer trimming with adaptive stream resampling for audio engines (`dc317a0`)
+
 ## [1.3.0] - 2026-12-31
 
 ### Novidades
