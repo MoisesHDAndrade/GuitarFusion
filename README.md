@@ -20,13 +20,13 @@ O **GuitarFusion** é um aplicativo desktop de baixa latência para processament
 - **Canal de voz independente:**
   - Entrada dedicada de microfone (canal separado na mesma interface ou outro dispositivo de áudio).
   - **Auto-Tune em tempo real (PSOLA no domínio do tempo):** correção de afinação sincronizada ao período da voz via análise YIN, com escolha de tonalidade (12 notas), escala (**Cromática**, **Maior** ou **Menor**) e intensidade (**Força**).
-  - Dinâmica e ambiência vocal: `Compression`, `Chorus`, `Echo / Delay`, `Reverb`, ganho de entrada, volume independente, filtro passa-altas (75 Hz) contra ruído/DC e *fade-in* suave na partida.
+  - Dinâmica e ambiência vocal: `Compression`, `Chorus`, `Echo / Delay`, `Reverb`, ganho de entrada, volume independente, filtro passa-altas (75 Hz) contra ruído/DC e _fade-in_ suave na partida.
 - **Presets separados para Guitarra e Voz:**
   - **Guitarra:** presets de fábrica em inglês cobrindo de clean a metal moderno com gabinete 4×12 (`Clean`, `Country`, `Blues`, `Crunch`, `Classic Rock`, `Pop Rock Clean`, `Pop Rock Crunch`, `Indie`, `Emo Clean`, `Emocore`, `Grunge`, `Heavy Grunge`, `Grunge Clean Chorus`, `Grungegaze`, `Shoegaze`, `Shoegaze Wall`, `Shoegaze Dream Clean`, `Post-Rock`, `Ambient`, `Hardcore`, `Metal`, `Nu Metal`, `Metalcore`, `Metalcore Rhythm`, `Metalcore Lead`, `Djent`, `Doom`, `Stoner`, `Lead`, `Fuzz`).
   - **Voz:** presets dedicados (`Clean Vocal`, `Studio Pop`, `Auto-Tune Pop`, `Warm Ballad`, `Vocal Chorus`, `Slapback Echo`, `Arena Reverb`).
   - Trocar presets em um rack preserva o outro integralmente; presets pessoais são salvos localmente para cada rack.
 - **Afinador cromático:** detecção de pitch em tempo real (55–1200 Hz) com nota, frequência, desvio em cents e indicador visual (-50¢ a +50¢).
-- **Motor de áudio de baixa latência:** buffers circulares *lock-free* (`rtrb`) com controle automático de acúmulo/*clock drift* para manter o atraso baixo e estável durante sessões longas.
+- **Motor de áudio de baixa latência:** buffers circulares _lock-free_ (`rtrb`) com controle automático de acúmulo/_clock drift_ para manter o atraso baixo e estável durante sessões longas.
 - **Interface bilíngue e modular:** alternância instantânea entre **Português** e **English**, biblioteca lateral recolhível e seleção de dispositivos de entrada/saída com suporte a canais individuais.
 
 ### Primeiros passos
@@ -156,5 +156,16 @@ GuitarFusion/
 
 ## Tecnologia & Licença / Technology & License
 
-**Tauri · Rust · CPAL · rtrb · Vite · Tailwind CSS**  
-Licenciado sob **GPL-3.0-or-later**.
+**Tauri · Rust · CPAL · rtrb · Vite · Tailwind CSS**
+
+Este projeto é licenciado sob a **GNU General Public License v3.0 (GPL-3.0-or-later)**.
+
+- **Permitido (PT-BR):** uso pessoal ou comercial, modificação, distribuição e estudo do código-fonte.
+- **Condições (PT-BR):** ao redistribuir o software ou versões modificadas, é obrigatório disponibilizar o código-fonte, manter a licença **GPL-3.0** (_copyleft_), preservar os avisos de direitos autorais e documentar alterações relevantes.
+- **Sem garantia (PT-BR):** o software é fornecido "como está", sem garantias expressas ou implícitas.
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0-or-later)**.
+
+- **Permissions (EN):** commercial use, modification, distribution, and private use.
+- **Conditions (EN):** redistributed binaries or derivative works must disclose source code, use the same **GPL-3.0** license (copyleft), retain copyright/license notices, and state significant changes.
+- **Limitations (EN):** provided "as is", without warranty or liability.
