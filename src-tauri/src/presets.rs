@@ -78,7 +78,7 @@ pub fn factory_presets() -> Vec<Preset> {
 
     let mut s = base([0.62, 0.48, 0.55], 0.15, 0.75);
     gate(&mut s, -50.0); dist(&mut s, 22.0);
-    add("Grunge Verso Pesado", s);
+    add("Heavy Grunge", s);
 
     let mut s = base([0.58, 0.55, 0.5], 0.1, 0.8);
     od(&mut s, 3.0, 0.4, 0.8); chorus(&mut s, 0.6, 0.7, 0.45); reverb(&mut s, 0.45, 0.15);
@@ -93,7 +93,7 @@ pub fn factory_presets() -> Vec<Preset> {
     fuzz(&mut s, 14.0, 0.6, 0.65); chorus(&mut s, 0.25, 0.8, 0.5);
     reverb(&mut s, 0.93, 0.65); delay(&mut s, 520.0, 0.5, 0.3);
     s.rack_order = wall_order();
-    add("Shoegaze Parede", s);
+    add("Shoegaze Wall", s);
 
     let mut s = base([0.45, 0.5, 0.62], 0.1, 0.8);
     comp(&mut s, -20.0, 3.0); chorus(&mut s, 0.5, 0.5, 0.3);

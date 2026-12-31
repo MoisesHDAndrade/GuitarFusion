@@ -1238,6 +1238,11 @@ pub struct VoiceProcessor {
     shifter: PsolaShifter,
     autotune_active: bool,
     smoothed_correction: f32,
+    hp_alpha: f32,
+    hp_prev_in: f32,
+    hp_prev_out: f32,
+    fade_in_gain: f32,
+    fade_in_step: f32,
     compressor_gain: f32,
     chorus_phase: f32,
     chorus_line: Vec<f32>,
@@ -1258,6 +1263,11 @@ impl VoiceProcessor {
             shifter: PsolaShifter::new(sample_rate),
             autotune_active: false,
             smoothed_correction: 0.0,
+            hp_alpha: (-TAU * 75.0 / sample_rate).exp(),
+            hp_prev_in: 0.0,
+            hp_prev_out: 0.0,
+            fade_in_gain: 0.0,
+            fade_in_step: 1.0 / (sample_rate * 0.04).max(1.0),
             compressor_gain: 1.0,
             chorus_phase: 0.0,
             chorus_line: vec![0.0; (sample_rate * 0.06).ceil() as usize + 2],
@@ -1292,6 +1302,9 @@ impl VoiceProcessor {
         if !settings.enabled {
             self.autotune_active = false;
             self.smoothed_correction = 0.0;
+            self.hp_prev_in = 0.0;
+            self.hp_prev_out = 0.0;
+            self.fade_in_gain = 0.0;
             self.shifter.reset();
             return 0.0;
         }
@@ -1303,15 +1316,39 @@ impl VoiceProcessor {
             self.autotune_active = settings.autotune;
         }
 
-        let gained = soft_limit(input * settings.input_gain);
+        let clean_input = if input.is_finite() { input } else { 0.0 };
+        let highpassed = self.hp_alpha * (self.hp_prev_out + clean_input - self.hp_prev_in);
+        self.hp_prev_in = clean_input;
+        self.hp_prev_out = if highpassed.is_finite() {
+            highpassed
+        } else {
+            0.0
+        };
+        self.fade_in_gain = (self.fade_in_gain + self.fade_in_step).min(1.0);
+        let gained = soft_limit(self.hp_prev_out * settings.input_gain * self.fade_in_gain);
+
+        let safe_correction = if correction_semitones.is_finite() {
+            correction_semitones
+        } else {
+            0.0
+        };
+        let safe_period = if period_samples.is_finite() {
+            period_samples
+        } else {
+            0.0
+        };
+
         let signal = if settings.autotune {
             let target_correction =
-                (correction_semitones * settings.tune_strength).clamp(-2.0, 2.0);
+                (safe_correction * settings.tune_strength).clamp(-2.0, 2.0);
             let time_constant = 0.055 - settings.tune_strength * 0.043;
             let smoothing = 1.0 - (-1.0 / (self.sample_rate * time_constant)).exp();
             self.smoothed_correction += (target_correction - self.smoothed_correction) * smoothing;
+            if !self.smoothed_correction.is_finite() {
+                self.smoothed_correction = 0.0;
+            }
             self.shifter
-                .process(gained, self.smoothed_correction, period_samples)
+                .process(gained, self.smoothed_correction, safe_period)
         } else {
             self.smoothed_correction = 0.0;
             self.shifter.push_only(gained);

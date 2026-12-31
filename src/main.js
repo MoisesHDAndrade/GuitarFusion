@@ -66,9 +66,76 @@ const DEFAULT_SETTINGS = {
 
 const factoryPreset = (id, name, settings = {}) => ({
   id: `factory:${id}`,
+  kind: "guitar",
   name,
   settings: normalizeSettings({ ...DEFAULT_SETTINGS, ...settings }),
 });
+
+const voicePreset = (id, name, voice = {}) => ({
+  id: `factory:voice:${id}`,
+  kind: "voice",
+  name,
+  voice: normalizeSettings({
+    voice: {
+      ...DEFAULT_SETTINGS.voice,
+      ...voice,
+      chorus: { ...DEFAULT_SETTINGS.voice.chorus, ...(voice.chorus ?? {}) },
+      delay: { ...DEFAULT_SETTINGS.voice.delay, ...(voice.delay ?? {}) },
+      reverb: { ...DEFAULT_SETTINGS.voice.reverb, ...(voice.reverb ?? {}) },
+    },
+  }).voice,
+});
+
+const BUILTIN_VOICE_PRESETS = [
+  voicePreset("clean-vocal", "Clean Vocal", {
+    compressionEnabled: true,
+    compression: 0.25,
+    outputLevel: 0.72,
+  }),
+  voicePreset("studio-pop", "Studio Pop", {
+    compressionEnabled: true,
+    compression: 0.45,
+    outputLevel: 0.74,
+    chorus: { enabled: true, rateHz: 0.6, depth: 0.3, mix: 0.14 },
+    reverb: { enabled: true, room: 0.45, mix: 0.16 },
+  }),
+  voicePreset("autotune-pop", "Auto-Tune Pop", {
+    autotune: true,
+    tuneStrength: 0.9,
+    compressionEnabled: true,
+    compression: 0.45,
+    outputLevel: 0.74,
+    delay: { enabled: true, timeMs: 260, feedback: 0.2, mix: 0.14 },
+    reverb: { enabled: true, room: 0.5, mix: 0.18 },
+  }),
+  voicePreset("warm-ballad", "Warm Ballad", {
+    compressionEnabled: true,
+    compression: 0.35,
+    outputLevel: 0.72,
+    reverb: { enabled: true, room: 0.72, mix: 0.3 },
+  }),
+  voicePreset("vocal-chorus", "Vocal Chorus", {
+    compressionEnabled: true,
+    compression: 0.35,
+    outputLevel: 0.72,
+    chorus: { enabled: true, rateHz: 0.7, depth: 0.55, mix: 0.3 },
+    reverb: { enabled: true, room: 0.5, mix: 0.2 },
+  }),
+  voicePreset("slapback-echo", "Slapback Echo", {
+    compressionEnabled: true,
+    compression: 0.4,
+    outputLevel: 0.74,
+    delay: { enabled: true, timeMs: 135, feedback: 0.18, mix: 0.24 },
+    reverb: { enabled: true, room: 0.35, mix: 0.12 },
+  }),
+  voicePreset("arena-reverb", "Arena Reverb", {
+    compressionEnabled: true,
+    compression: 0.4,
+    outputLevel: 0.72,
+    delay: { enabled: true, timeMs: 420, feedback: 0.32, mix: 0.22 },
+    reverb: { enabled: true, room: 0.85, mix: 0.42 },
+  }),
+];
 
 const BUILTIN_PRESETS = [
   factoryPreset("clean", "Clean"),
@@ -202,6 +269,7 @@ const BUILTIN_PRESETS = [
 
 const SETTINGS_STORAGE_KEY = "guitarfusion.settings.v1";
 const PRESETS_STORAGE_KEY = "guitarfusion.presets.v1";
+const VOICE_PRESETS_STORAGE_KEY = "guitarfusion.voice-presets.v1";
 let audioRunning = false;
 let voiceCaptureActive = false;
 let displayedNotice = null;
@@ -211,8 +279,9 @@ let deviceState = "searching";
 let factoryPresets = [...BUILTIN_PRESETS];
 let currentSettings = loadSettings();
 let userPresets = loadUserPresets();
-let activePresetId = [...factoryPresets, ...userPresets]
-  .find((preset) => JSON.stringify(normalizeSettings(preset.settings)) === JSON.stringify(currentSettings))?.id ?? null;
+let userVoicePresets = loadUserVoicePresets();
+let activeGuitarPresetId = findMatchingGuitarPresetId();
+let activeVoicePresetId = findMatchingVoicePresetId();
 let settingsUpdateTimer;
 let tunerEnabled = false;
 let tunerPollTimer;
@@ -355,12 +424,54 @@ function loadUserPresets() {
       .filter((preset) => typeof preset.name === "string" && preset.settings)
       .map((preset) => ({
         id: `user:${preset.name.toLocaleLowerCase()}`,
+        kind: "guitar",
         name: preset.name.slice(0, 24),
         settings: normalizeSettings(preset.settings),
       }));
   } catch {
     return [];
   }
+}
+
+function loadUserVoicePresets() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(VOICE_PRESETS_STORAGE_KEY) ?? "[]");
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter((preset) => typeof preset.name === "string" && preset.voice)
+      .map((preset) => ({
+        id: `user:voice:${preset.name.toLocaleLowerCase()}`,
+        kind: "voice",
+        name: preset.name.slice(0, 24),
+        voice: normalizeSettings({ voice: preset.voice }).voice,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function guitarSignature(settings) {
+  const normalized = normalizeSettings(settings);
+  const { voice: _v, voiceItems: _vi, ...guitar } = normalized;
+  return JSON.stringify(guitar);
+}
+
+function voiceSignature(voice) {
+  const normalized = normalizeSettings({ voice }).voice;
+  const { enabled: _e, ...rest } = normalized;
+  return JSON.stringify(rest);
+}
+
+function findMatchingGuitarPresetId() {
+  const current = guitarSignature(currentSettings);
+  return [...factoryPresets, ...userPresets]
+    .find((preset) => guitarSignature(preset.settings) === current)?.id ?? null;
+}
+
+function findMatchingVoicePresetId() {
+  const current = voiceSignature(currentSettings.voice);
+  return [...BUILTIN_VOICE_PRESETS, ...userVoicePresets]
+    .find((preset) => voiceSignature(preset.voice) === current)?.id ?? null;
 }
 
 function setMessage(text, isError = false) {
@@ -441,6 +552,7 @@ function syncControlsFromSettings() {
     card.classList.toggle("is-bypassed", !enabled);
     card.classList.toggle("is-live", audioRunning && enabled);
   });
+  syncCustomSelects();
   renderRack();
 }
 
@@ -488,7 +600,8 @@ function setRackMembership(effect, voice = false) {
   } else {
     currentSettings[key].push(effect);
   }
-  activePresetId = null;
+  if (voice) activeVoicePresetId = null;
+  else activeGuitarPresetId = null;
   syncControlsFromSettings();
   renderPresetButtons();
   persistCurrentSettings();
@@ -506,11 +619,12 @@ function setView(view) {
   document.querySelectorAll(".library-content > details").forEach((group) => { group.hidden = view !== "guitar"; });
   document.querySelector(".library-voice").hidden = view !== "voice";
   document.querySelector(".preset-strip").hidden = view === "tuner";
+  renderPresetButtons();
 }
 
 function updateRackOrder(effect, position) {
   currentSettings.rackOrder = moveRackEffect(currentSettings.rackOrder, effect, position);
-  activePresetId = null;
+  activeGuitarPresetId = null;
   renderRack();
   renderPresetButtons();
   persistCurrentSettings();
@@ -605,12 +719,17 @@ function sendSettingsToAudio() {
 
 function renderPresetButtons() {
   presetButtons.replaceChildren();
-  for (const preset of [...factoryPresets, ...userPresets]) {
+  const isVoice = currentView === "voice";
+  const presets = isVoice
+    ? [...BUILTIN_VOICE_PRESETS, ...userVoicePresets]
+    : [...factoryPresets, ...userPresets];
+  const activeId = isVoice ? activeVoicePresetId : activeGuitarPresetId;
+  for (const preset of presets) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "preset-button";
     button.textContent = preset.name;
-    button.classList.toggle("is-active", preset.id === activePresetId);
+    button.classList.toggle("is-active", preset.id === activeId);
     button.addEventListener("click", () => applyPreset(preset));
     presetButtons.append(button);
   }
@@ -625,6 +744,7 @@ async function loadFactoryPresets() {
       const slug = preset.name.toLocaleLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
       const entry = {
         id: `factory:cab:${slug}`,
+        kind: "guitar",
         name: preset.name,
         settings: normalizeSettings(preset.settings),
       };
@@ -635,8 +755,7 @@ async function loadFactoryPresets() {
       else merged.push(entry);
     }
     factoryPresets = merged;
-    activePresetId = [...factoryPresets, ...userPresets]
-      .find((preset) => JSON.stringify(normalizeSettings(preset.settings)) === JSON.stringify(currentSettings))?.id ?? null;
+    activeGuitarPresetId = findMatchingGuitarPresetId();
     renderPresetButtons();
   } catch {
     // Keep built-in frontend presets if backend presets are unavailable.
@@ -644,12 +763,27 @@ async function loadFactoryPresets() {
 }
 
 function applyPreset(preset) {
-  if (audioRunning && preset.settings.voice.enabled && !voiceCaptureActive) {
-    setNotice("stopForVoice", true);
-    return;
+  if (preset.kind === "voice") {
+    const voiceEnabled = audioRunning ? currentSettings.voice.enabled : true;
+    const nextVoice = normalizeSettings({
+      voice: { ...clone(preset.voice), enabled: voiceEnabled },
+    }).voice;
+    currentSettings = normalizeSettings({
+      ...currentSettings,
+      voice: nextVoice,
+      voiceItems: normalizeVoiceSelection([], nextVoice),
+    });
+    activeVoicePresetId = preset.id;
+  } else {
+    const preservedVoice = clone(currentSettings.voice);
+    const preservedVoiceItems = [...currentSettings.voiceItems];
+    currentSettings = normalizeSettings({
+      ...clone(preset.settings),
+      voice: preservedVoice,
+      voiceItems: preservedVoiceItems,
+    });
+    activeGuitarPresetId = preset.id;
   }
-  currentSettings = normalizeSettings(clone(preset.settings));
-  activePresetId = preset.id;
   syncControlsFromSettings();
   renderPresetButtons();
   persistCurrentSettings();
@@ -666,15 +800,33 @@ function savePreset() {
   }
 
   const normalizedName = name.toLocaleLowerCase();
+  if (currentView === "voice") {
+    const preset = {
+      id: `user:voice:${normalizedName}`,
+      kind: "voice",
+      name: name.slice(0, 24),
+      voice: normalizeSettings({ voice: clone(currentSettings.voice) }).voice,
+    };
+    userVoicePresets = userVoicePresets.filter((item) => item.id !== preset.id);
+    userVoicePresets.push(preset);
+    localStorage.setItem(VOICE_PRESETS_STORAGE_KEY, JSON.stringify(userVoicePresets));
+    activeVoicePresetId = preset.id;
+    renderPresetButtons();
+    presetName.value = "";
+    setNotice("presetSaved", false, { name: preset.name });
+    return;
+  }
+
   const preset = {
     id: `user:${normalizedName}`,
+    kind: "guitar",
     name: name.slice(0, 24),
     settings: normalizeSettings(clone(currentSettings)),
   };
   userPresets = userPresets.filter((item) => item.id !== preset.id);
   userPresets.push(preset);
   localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(userPresets));
-  activePresetId = preset.id;
+  activeGuitarPresetId = preset.id;
   renderPresetButtons();
   presetName.value = "";
   setNotice("presetSaved", false, { name: preset.name });
@@ -692,7 +844,8 @@ function updateSettingsFromControls(event) {
   }
 
   setSetting(control.dataset.setting, value);
-  activePresetId = null;
+  if (control.dataset.setting.startsWith("voice.")) activeVoicePresetId = null;
+  else activeGuitarPresetId = null;
   syncControlsFromSettings();
   renderPresetButtons();
   persistCurrentSettings();
@@ -912,6 +1065,7 @@ function renderDeviceLabels() {
 languageSelect.addEventListener("change", () => {
   localStorage.setItem(LANGUAGE_STORAGE_KEY, languageSelect.value);
   i18n.apply(languageSelect.value);
+  syncCustomSelects();
   renderRack();
   libraryToggle.title = t(effectLibrary.classList.contains("is-collapsed") ? "expandLibrary" : "collapseLibrary");
   libraryToggle.setAttribute("aria-label", libraryToggle.title);
@@ -950,6 +1104,130 @@ document.querySelectorAll("[data-setting]").forEach((control) => {
   control.addEventListener(eventName, updateSettingsFromControls);
 });
 
+const customSelectUpdaters = [];
+
+function closeAllCustomSelects(except = null) {
+  document.querySelectorAll(".gf-select.is-open").forEach((wrapper) => {
+    if (wrapper === except) return;
+    wrapper.classList.remove("is-open");
+    wrapper.querySelector(".gf-select-trigger").setAttribute("aria-expanded", "false");
+    wrapper.querySelector(".gf-select-menu").hidden = true;
+  });
+}
+
+function syncCustomSelects() {
+  customSelectUpdaters.forEach((update) => update());
+}
+
+function setupCustomSelects() {
+  document.querySelectorAll("select").forEach((select) => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "gf-select";
+    if (select.id === "language-select") wrapper.classList.add("gf-select-compact");
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "gf-select-trigger";
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    if (select.getAttribute("aria-label")) {
+      trigger.setAttribute("aria-label", select.getAttribute("aria-label"));
+    }
+
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "gf-select-label";
+    const chevron = document.createElement("span");
+    chevron.className = "gf-select-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "▾";
+    trigger.append(labelSpan, chevron);
+
+    const menu = document.createElement("div");
+    menu.className = "gf-select-menu";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+
+    select.parentNode.insertBefore(wrapper, select);
+    wrapper.append(select, trigger, menu);
+    select.classList.add("gf-native-select");
+    select.tabIndex = -1;
+
+    const sync = () => {
+      const selected = select.selectedOptions[0] ?? select.options[0];
+      labelSpan.textContent = selected ? selected.textContent : "";
+      trigger.disabled = select.disabled;
+      wrapper.classList.toggle("is-disabled", select.disabled);
+      menu.replaceChildren();
+      for (const option of select.options) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "gf-select-option";
+        item.setAttribute("role", "option");
+        item.textContent = option.textContent;
+        item.disabled = option.disabled;
+        const isSelected = option.selected;
+        item.setAttribute("aria-selected", String(isSelected));
+        item.classList.toggle("is-selected", isSelected);
+        item.addEventListener("click", () => {
+          if (option.disabled) return;
+          select.value = option.value;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          closeAllCustomSelects();
+          trigger.focus();
+        });
+        menu.append(item);
+      }
+    };
+
+    const toggleMenu = (force) => {
+      if (select.disabled) return;
+      const open = force ?? !wrapper.classList.contains("is-open");
+      closeAllCustomSelects(open ? wrapper : null);
+      wrapper.classList.toggle("is-open", open);
+      trigger.setAttribute("aria-expanded", String(open));
+      menu.hidden = !open;
+    };
+
+    trigger.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleMenu();
+    });
+    trigger.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const enabled = [...select.options].filter((option) => !option.disabled);
+        if (!enabled.length) return;
+        const currentIndex = enabled.findIndex((option) => option.selected);
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        const next = enabled[(currentIndex + delta + enabled.length) % enabled.length];
+        select.value = next.value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        sync();
+      } else if (event.key === "Escape") {
+        toggleMenu(false);
+      }
+    });
+
+    select.addEventListener("change", sync);
+    const observer = new MutationObserver(sync);
+    observer.observe(select, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["disabled"],
+    });
+    customSelectUpdaters.push(sync);
+    sync();
+  });
+
+  document.addEventListener("click", () => closeAllCustomSelects());
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeAllCustomSelects();
+  });
+}
+
+setupCustomSelects();
 setupRack();
 setupVoiceRack();
 syncControlsFromSettings();
