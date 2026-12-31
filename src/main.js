@@ -50,6 +50,14 @@ const looperSource = document.querySelector("#looper-source");
 const looperLevel = document.querySelector("#looper-level");
 const looperLevelValue = document.querySelector("#looper-level-value");
 const looperProgressFill = document.querySelector("#looper-progress-fill");
+const metronomeEnabled = document.querySelector("#metronome-enabled");
+const metronomeBpm = document.querySelector("#metronome-bpm");
+const metronomeBpmDown = document.querySelector("#metronome-bpm-down");
+const metronomeBpmUp = document.querySelector("#metronome-bpm-up");
+const metronomeTap = document.querySelector("#metronome-tap");
+const metronomeBeats = document.querySelector("#metronome-beats");
+const metronomeVolume = document.querySelector("#metronome-volume");
+const metronomeVolumeValue = document.querySelector("#metronome-volume-value");
 
 const DEFAULT_SETTINGS = {
   guitarEnabled: true,
@@ -292,6 +300,7 @@ const SETTINGS_STORAGE_KEY = "guitarfusion.settings.v1";
 const PRESETS_STORAGE_KEY = "guitarfusion.presets.v1";
 const VOICE_PRESETS_STORAGE_KEY = "guitarfusion.voice-presets.v1";
 const PRESET_SHORTCUTS_STORAGE_KEY = "guitarfusion.preset-shortcuts.v1";
+const METRONOME_STORAGE_KEY = "guitarfusion.metronome.v1";
 let audioRunning = false;
 let voiceCaptureActive = false;
 let displayedNotice = null;
@@ -311,6 +320,7 @@ let tunerEnabled = false;
 let tunerPollTimer;
 let looperPollTimer;
 let lastLooperStatus = { mode: "empty", positionMs: 0, durationMs: 0, canUndo: false, layers: 0, source: 0, level: 0.85 };
+let metronomeTapTimes = [];
 let audioStatusPollTimer;
 let currentView = "guitar";
 
@@ -1106,6 +1116,58 @@ function sendLooperConfig() {
   invoke("set_looper_config", { source, level }).catch((error) => setError(error));
 }
 
+function loadMetronomeSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(METRONOME_STORAGE_KEY) ?? "{}");
+    const bpm = boundedNumber(saved.bpm, 120, 40, 240);
+    const beats = [2, 3, 4, 6].includes(Number(saved.beatsPerBar)) ? Number(saved.beatsPerBar) : 4;
+    const volume = boundedNumber(saved.volume, 50, 0, 100);
+    metronomeBpm.value = String(Math.round(bpm));
+    metronomeBeats.value = String(beats);
+    metronomeVolume.value = String(Math.round(volume));
+    metronomeVolumeValue.value = `${Math.round(volume)}%`;
+  } catch {
+    metronomeBpm.value = "120";
+    metronomeBeats.value = "4";
+    metronomeVolume.value = "50";
+    metronomeVolumeValue.value = "50%";
+  }
+}
+
+function sendMetronomeConfig() {
+  const bpm = Math.round(boundedNumber(metronomeBpm.value, 120, 40, 240));
+  metronomeBpm.value = String(bpm);
+  const beatsPerBar = [2, 3, 4, 6].includes(Number(metronomeBeats.value)) ? Number(metronomeBeats.value) : 4;
+  const volumePct = Math.round(boundedNumber(metronomeVolume.value, 50, 0, 100));
+  metronomeVolumeValue.value = `${volumePct}%`;
+  localStorage.setItem(METRONOME_STORAGE_KEY, JSON.stringify({ bpm, beatsPerBar, volume: volumePct }));
+  invoke("set_metronome_config", {
+    enabled: Boolean(metronomeEnabled.checked),
+    bpm,
+    beatsPerBar,
+    volume: volumePct / 100,
+  }).catch((error) => setError(error));
+}
+
+function handleMetronomeTap() {
+  const now = performance.now();
+  if (metronomeTapTimes.length && now - metronomeTapTimes[metronomeTapTimes.length - 1] > 2000) {
+    metronomeTapTimes = [];
+  }
+  metronomeTapTimes.push(now);
+  if (metronomeTapTimes.length > 6) metronomeTapTimes.shift();
+  if (metronomeTapTimes.length >= 2) {
+    const intervals = [];
+    for (let i = 1; i < metronomeTapTimes.length; i += 1) {
+      intervals.push(metronomeTapTimes[i] - metronomeTapTimes[i - 1]);
+    }
+    const avgMs = intervals.reduce((sum, item) => sum + item, 0) / intervals.length;
+    const bpm = Math.round(boundedNumber(60000 / avgMs, 120, 40, 240));
+    metronomeBpm.value = String(bpm);
+    sendMetronomeConfig();
+  }
+}
+
 async function toggleTuner() {
   const enabled = !tunerEnabled;
   tunerToggle.disabled = true;
@@ -1199,6 +1261,7 @@ async function toggleAudio() {
       updateEngineState(true);
       engineToggle.disabled = false;
       sendLooperConfig();
+      sendMetronomeConfig();
       pollLooper();
       pollAudioStatus();
     }
@@ -1300,6 +1363,24 @@ looperUndo.addEventListener("click", (event) => { event.currentTarget.blur(); tr
 looperClear.addEventListener("click", (event) => { event.currentTarget.blur(); triggerLooper("clear"); });
 looperSource.addEventListener("change", sendLooperConfig);
 looperLevel.addEventListener("input", sendLooperConfig);
+metronomeEnabled.addEventListener("change", sendMetronomeConfig);
+metronomeBpm.addEventListener("change", sendMetronomeConfig);
+metronomeBpmDown.addEventListener("click", (event) => {
+  event.currentTarget.blur();
+  metronomeBpm.value = String(Math.max(40, Math.round(Number(metronomeBpm.value || 120)) - 1));
+  sendMetronomeConfig();
+});
+metronomeBpmUp.addEventListener("click", (event) => {
+  event.currentTarget.blur();
+  metronomeBpm.value = String(Math.min(240, Math.round(Number(metronomeBpm.value || 120)) + 1));
+  sendMetronomeConfig();
+});
+metronomeTap.addEventListener("click", (event) => {
+  event.currentTarget.blur();
+  handleMetronomeTap();
+});
+metronomeBeats.addEventListener("change", sendMetronomeConfig);
+metronomeVolume.addEventListener("input", sendMetronomeConfig);
 document.addEventListener("keydown", (event) => {
   if (listeningShortcutPresetId) {
     event.preventDefault();
@@ -1480,6 +1561,7 @@ function setupCustomSelects() {
   });
 }
 
+loadMetronomeSettings();
 setupCustomSelects();
 setupRack();
 setupVoiceRack();
@@ -1516,6 +1598,7 @@ async function initializeAudio() {
   if (startupError) setError(startupError);
   if (audioRunning) {
     sendLooperConfig();
+    sendMetronomeConfig();
     pollLooper();
     pollAudioStatus();
   }

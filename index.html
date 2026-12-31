@@ -205,6 +205,32 @@
           <div class="looper-progress-track" aria-hidden="true">
             <div id="looper-progress-fill" class="looper-progress-fill" data-mode="empty" style="width: 0%"></div>
           </div>
+          <div class="metronome-bar">
+            <div class="flex items-center gap-2">
+              <label class="effect-bypass" title="Ativar metrônomo"><input id="metronome-enabled" type="checkbox" aria-label="Ativar metrônomo" /><span></span></label>
+              <label for="metronome-enabled" class="font-mono text-[9px] text-muted">METRÔNOMO</label>
+            </div>
+            <div class="metronome-bpm-group">
+              <button id="metronome-bpm-down" class="metronome-step-btn" type="button" aria-label="Diminuir BPM">−</button>
+              <input id="metronome-bpm" class="metronome-bpm-input" type="number" min="40" max="240" value="120" step="1" aria-label="BPM do metrônomo" />
+              <span class="font-mono text-[9px] text-subtle">BPM</span>
+              <button id="metronome-bpm-up" class="metronome-step-btn" type="button" aria-label="Aumentar BPM">+</button>
+              <button id="metronome-tap" class="looper-btn metronome-tap-btn" type="button">Tap</button>
+            </div>
+            <label class="looper-source-field" for="metronome-beats">
+              <span class="font-mono text-[8px] text-subtle">COMPASSO</span>
+              <select id="metronome-beats" aria-label="Compasso do metrônomo">
+                <option value="4" selected>4/4</option>
+                <option value="3">3/4</option>
+                <option value="2">2/4</option>
+                <option value="6">6/8</option>
+              </select>
+            </label>
+            <label class="effect-control w-24" for="metronome-volume">
+              <span>VOLUME <output id="metronome-volume-value">50%</output></span>
+              <input id="metronome-volume" class="range-control w-full" type="range" min="0" max="100" value="50" step="1" />
+            </label>
+          </div>
         </section>
 
         <section class="preset-strip" aria-labelledby="presets-title">

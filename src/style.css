@@ -1102,6 +1102,69 @@ select option {
   background: #f0a16d;
 }
 
+.metronome-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 7px 12px;
+  border-top: 1px solid #2e362e;
+  background: #161c17;
+}
+
+.metronome-bpm-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.metronome-step-btn {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid #485246;
+  border-radius: 4px;
+  color: #cfd6ca;
+  background: #222922;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.metronome-step-btn:hover {
+  border-color: #d3fa67;
+  color: #d3fa67;
+}
+
+.metronome-bpm-input {
+  width: 54px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid #41483d;
+  border-radius: 4px;
+  color: #f1f2e9;
+  background: #1b211b;
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+  text-align: center;
+}
+
+.metronome-bpm-input:focus {
+  border-color: #d3fa67;
+  outline: none;
+}
+
+.metronome-tap-btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 10px;
+}
+
+.metronome-bar .looper-source-field .gf-select {
+  width: 72px;
+}
+
 #effects-rack.is-instrument-muted {
   opacity: 0.48;
   transition: opacity 160ms ease;
