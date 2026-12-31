@@ -23,6 +23,8 @@ const engineStatus = document.querySelector("#engine-status");
 const refreshButton = document.querySelector("#refresh-devices");
 const presetName = document.querySelector("#preset-name");
 const savePresetButton = document.querySelector("#save-preset");
+const assignShortcutButton = document.querySelector("#assign-preset-shortcut");
+const clearShortcutButton = document.querySelector("#clear-preset-shortcut");
 const presetButtons = document.querySelector("#preset-buttons");
 const effectsRack = document.querySelector("#effects-rack");
 const effectLibrary = document.querySelector("#effect-library");
@@ -35,8 +37,21 @@ const tunerFrequency = document.querySelector("#tuner-frequency");
 const tunerCents = document.querySelector("#tuner-cents");
 const tunerStatus = document.querySelector("#tuner-status");
 const tunerNeedle = document.querySelector("#tuner-needle");
+const looperStrip = document.querySelector("#looper-strip");
+const looperDot = document.querySelector("#looper-dot");
+const looperModeLabel = document.querySelector("#looper-mode-label");
+const looperTime = document.querySelector("#looper-time");
+const looperPedal = document.querySelector("#looper-pedal");
+const looperStop = document.querySelector("#looper-stop");
+const looperUndo = document.querySelector("#looper-undo");
+const looperClear = document.querySelector("#looper-clear");
+const looperSource = document.querySelector("#looper-source");
+const looperLevel = document.querySelector("#looper-level");
+const looperLevelValue = document.querySelector("#looper-level-value");
+const looperProgressFill = document.querySelector("#looper-progress-fill");
 
 const DEFAULT_SETTINGS = {
+  guitarEnabled: true,
   outputLevel: 0.5,
   bass: 0.5,
   mid: 0.5,
@@ -275,6 +290,7 @@ const BUILTIN_PRESETS = [
 const SETTINGS_STORAGE_KEY = "guitarfusion.settings.v1";
 const PRESETS_STORAGE_KEY = "guitarfusion.presets.v1";
 const VOICE_PRESETS_STORAGE_KEY = "guitarfusion.voice-presets.v1";
+const PRESET_SHORTCUTS_STORAGE_KEY = "guitarfusion.preset-shortcuts.v1";
 let audioRunning = false;
 let voiceCaptureActive = false;
 let displayedNotice = null;
@@ -285,11 +301,15 @@ let factoryPresets = [...BUILTIN_PRESETS];
 let currentSettings = loadSettings();
 let userPresets = loadUserPresets();
 let userVoicePresets = loadUserVoicePresets();
+let presetShortcuts = loadPresetShortcuts();
+let listeningShortcutPresetId = null;
 let activeGuitarPresetId = findMatchingGuitarPresetId();
 let activeVoicePresetId = findMatchingVoicePresetId();
 let settingsUpdateTimer;
 let tunerEnabled = false;
 let tunerPollTimer;
+let looperPollTimer;
+let lastLooperStatus = { mode: "empty", positionMs: 0, durationMs: 0, canUndo: false, source: 0, level: 0.85 };
 let audioStatusPollTimer;
 let currentView = "guitar";
 
@@ -328,6 +348,7 @@ function normalizeSettings(value = {}) {
   const voiceReverb = voice.reverb ?? {};
 
   const settings = {
+    guitarEnabled: value.guitarEnabled === undefined ? defaults.guitarEnabled : Boolean(value.guitarEnabled),
     outputLevel: boundedNumber(value.outputLevel, defaults.outputLevel, 0, 1),
     bass: boundedNumber(value.bass, defaults.bass, 0, 1),
     mid: boundedNumber(value.mid, defaults.mid, 0, 1),
@@ -457,7 +478,7 @@ function loadUserVoicePresets() {
 
 function guitarSignature(settings) {
   const normalized = normalizeSettings(settings);
-  const { voice: _v, voiceItems: _vi, ...guitar } = normalized;
+  const { voice: _v, voiceItems: _vi, guitarEnabled: _g, ...guitar } = normalized;
   return JSON.stringify(guitar);
 }
 
@@ -517,8 +538,9 @@ function updateEngineState(running) {
   refreshButton.disabled = running;
   tunerToggle.disabled = !running;
   document.querySelectorAll(".effect-card").forEach((effect) => {
-    effect.classList.toggle("is-live", running && currentSettings[effect.dataset.effectCard].enabled);
+    effect.classList.toggle("is-live", running && currentSettings.guitarEnabled && currentSettings[effect.dataset.effectCard].enabled);
   });
+  renderLooperStatus(running ? lastLooperStatus : { ...lastLooperStatus, mode: "empty", positionMs: 0, durationMs: 0, canUndo: false });
 }
 
 function getSetting(path) {
@@ -555,8 +577,9 @@ function syncControlsFromSettings() {
   document.querySelectorAll("[data-effect-card]").forEach((card) => {
     const enabled = currentSettings[card.dataset.effectCard].enabled;
     card.classList.toggle("is-bypassed", !enabled);
-    card.classList.toggle("is-live", audioRunning && enabled);
+    card.classList.toggle("is-live", audioRunning && currentSettings.guitarEnabled && enabled);
   });
+  effectsRack.classList.toggle("is-instrument-muted", !currentSettings.guitarEnabled);
   syncCustomSelects();
   renderRack();
 }
@@ -624,6 +647,7 @@ function setView(view) {
   document.querySelectorAll(".library-content > details").forEach((group) => { group.hidden = view !== "guitar"; });
   document.querySelector(".library-voice").hidden = view !== "voice";
   document.querySelector(".preset-strip").hidden = view === "tuner";
+  looperStrip.hidden = view === "tuner";
   renderPresetButtons();
 }
 
@@ -722,6 +746,71 @@ function sendSettingsToAudio() {
   }, 20);
 }
 
+function loadPresetShortcuts() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PRESET_SHORTCUTS_STORAGE_KEY) ?? "{}");
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    const valid = {};
+    for (const [id, entry] of Object.entries(saved)) {
+      if (entry && typeof entry.code === "string" && typeof entry.label === "string") {
+        valid[id] = { code: entry.code, label: entry.label };
+      }
+    }
+    return valid;
+  } catch {
+    return {};
+  }
+}
+
+function savePresetShortcuts() {
+  localStorage.setItem(PRESET_SHORTCUTS_STORAGE_KEY, JSON.stringify(presetShortcuts));
+}
+
+function formatShortcutLabel(event) {
+  if (event.code.startsWith("Digit")) return event.code.slice(5);
+  if (event.code.startsWith("Key")) return event.code.slice(3);
+  if (event.code.startsWith("Numpad")) return `Num${event.code.slice(6)}`;
+  if (/^F\d+$/.test(event.code)) return event.code;
+  return event.key.length === 1 ? event.key.toUpperCase() : event.code;
+}
+
+function getAllPresets() {
+  return [...factoryPresets, ...userPresets, ...BUILTIN_VOICE_PRESETS, ...userVoicePresets];
+}
+
+function getActivePresetIdForView() {
+  return currentView === "voice" ? activeVoicePresetId : activeGuitarPresetId;
+}
+
+function renderShortcutControls() {
+  const activeId = getActivePresetIdForView();
+  if (!activeId) {
+    listeningShortcutPresetId = null;
+    assignShortcutButton.disabled = true;
+    assignShortcutButton.classList.remove("is-listening", "has-shortcut");
+    assignShortcutButton.textContent = t("assignShortcut");
+    clearShortcutButton.hidden = true;
+    return;
+  }
+  const bound = presetShortcuts[activeId];
+  assignShortcutButton.disabled = false;
+  if (listeningShortcutPresetId === activeId) {
+    assignShortcutButton.classList.add("is-listening");
+    assignShortcutButton.classList.remove("has-shortcut");
+    assignShortcutButton.textContent = t("pressShortcutKey");
+    clearShortcutButton.hidden = true;
+  } else if (bound) {
+    assignShortcutButton.classList.remove("is-listening");
+    assignShortcutButton.classList.add("has-shortcut");
+    assignShortcutButton.textContent = t("shortcutAssigned", { key: bound.label });
+    clearShortcutButton.hidden = false;
+  } else {
+    assignShortcutButton.classList.remove("is-listening", "has-shortcut");
+    assignShortcutButton.textContent = t("assignShortcut");
+    clearShortcutButton.hidden = true;
+  }
+}
+
 function renderPresetButtons() {
   presetButtons.replaceChildren();
   const isVoice = currentView === "voice";
@@ -733,11 +822,22 @@ function renderPresetButtons() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "preset-button";
-    button.textContent = preset.name;
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "preset-button-name";
+    nameSpan.textContent = preset.name;
+    button.append(nameSpan);
+    const shortcut = presetShortcuts[preset.id];
+    if (shortcut) {
+      const kbd = document.createElement("kbd");
+      kbd.className = "preset-shortcut-badge";
+      kbd.textContent = shortcut.label;
+      button.append(kbd);
+    }
     button.classList.toggle("is-active", preset.id === activeId);
     button.addEventListener("click", () => applyPreset(preset));
     presetButtons.append(button);
   }
+  renderShortcutControls();
 }
 
 async function loadFactoryPresets() {
@@ -782,8 +882,10 @@ function applyPreset(preset) {
   } else {
     const preservedVoice = clone(currentSettings.voice);
     const preservedVoiceItems = [...currentSettings.voiceItems];
+    const preservedGuitarEnabled = currentSettings.guitarEnabled;
     currentSettings = normalizeSettings({
       ...clone(preset.settings),
+      guitarEnabled: preservedGuitarEnabled,
       voice: preservedVoice,
       voiceItems: preservedVoiceItems,
     });
@@ -928,6 +1030,78 @@ async function pollTuner() {
   tunerPollTimer = setTimeout(pollTuner, 100);
 }
 
+function renderLooperStatus(status) {
+  lastLooperStatus = status;
+  const mode = audioRunning ? status.mode : "empty";
+  const hasLoop = mode !== "empty";
+  looperDot.dataset.mode = mode;
+  looperModeLabel.dataset.mode = mode;
+  looperPedal.dataset.mode = mode;
+  looperProgressFill.dataset.mode = mode;
+
+  const modeKey = {
+    empty: "looperEmpty",
+    recording: "looperRecording",
+    playing: "looperPlaying",
+    overdubbing: "looperOverdubbing",
+    stopped: "looperStopped",
+  }[mode] ?? "looperEmpty";
+  looperModeLabel.textContent = t(modeKey);
+
+  const pedalKey = {
+    empty: "looperRecord",
+    recording: "looperPlay",
+    playing: "looperOverdub",
+    overdubbing: "looperPlay",
+    stopped: "looperPlay",
+  }[mode] ?? "looperRecord";
+  looperPedal.textContent = t(pedalKey);
+
+  const posSec = (status.positionMs / 1000).toFixed(1);
+  const durSec = (status.durationMs / 1000).toFixed(1);
+  looperTime.textContent = `${posSec}s / ${durSec}s`;
+
+  let pct = 0;
+  if (mode === "recording") {
+    pct = Math.min(100, (status.durationMs / 60000) * 100);
+  } else if (status.durationMs > 0) {
+    pct = Math.min(100, (status.positionMs / status.durationMs) * 100);
+  }
+  looperProgressFill.style.width = `${pct}%`;
+
+  looperPedal.disabled = !audioRunning;
+  looperStop.disabled = !audioRunning || !hasLoop || mode === "stopped";
+  looperUndo.disabled = !audioRunning || !status.canUndo;
+  looperClear.disabled = !audioRunning || !hasLoop;
+}
+
+async function pollLooper() {
+  if (!audioRunning) return;
+  try {
+    renderLooperStatus(await invoke("get_looper_status"));
+  } catch {
+    return;
+  }
+  looperPollTimer = setTimeout(pollLooper, 120);
+}
+
+async function triggerLooper(action) {
+  if (!audioRunning) return;
+  try {
+    await invoke("looper_action", { action });
+    renderLooperStatus(await invoke("get_looper_status"));
+  } catch (error) {
+    setError(error);
+  }
+}
+
+function sendLooperConfig() {
+  const source = Number(looperSource.value);
+  const level = Number(looperLevel.value) / 100;
+  looperLevelValue.value = `${Math.round(Number(looperLevel.value))}%`;
+  invoke("set_looper_config", { source, level }).catch((error) => setError(error));
+}
+
 async function toggleTuner() {
   const enabled = !tunerEnabled;
   tunerToggle.disabled = true;
@@ -993,6 +1167,7 @@ async function toggleAudio() {
       if (tunerEnabled) await invoke("set_tuner_enabled", { enabled: false });
       await invoke("stop_audio");
       clearTimeout(audioStatusPollTimer);
+      clearTimeout(looperPollTimer);
       voiceCaptureActive = false;
       tunerEnabled = false;
       tunerToggle.setAttribute("aria-pressed", "false");
@@ -1019,6 +1194,8 @@ async function toggleAudio() {
       voiceCaptureActive = currentSettings.voice.enabled;
       updateEngineState(true);
       engineToggle.disabled = false;
+      sendLooperConfig();
+      pollLooper();
       pollAudioStatus();
     }
   } catch (error) {
@@ -1036,6 +1213,7 @@ async function pollAudioStatus() {
       voiceCaptureActive = false;
       tunerEnabled = false;
       clearTimeout(tunerPollTimer);
+      clearTimeout(looperPollTimer);
       tunerToggle.setAttribute("aria-pressed", "false");
       tunerToggle.querySelector("span:last-child").textContent = t("tunerOff");
       updateEngineState(false);
@@ -1077,6 +1255,8 @@ languageSelect.addEventListener("change", () => {
   renderEngineLabels();
   tunerToggle.querySelector("span:last-child").textContent = t(tunerEnabled ? "tunerOn" : "tunerOff");
   renderTunerReading(lastTunerReading);
+  renderLooperStatus(lastLooperStatus);
+  renderShortcutControls();
   renderDeviceLabels();
   if (displayedNotice?.key) setNotice(displayedNotice.key, displayedNotice.isError, displayedNotice.params);
   else if (displayedNotice?.error) setError(displayedNotice.error);
@@ -1096,6 +1276,69 @@ document.querySelectorAll("[data-voice-add]").forEach((button) => button.addEven
 engineToggle.addEventListener("click", toggleAudio);
 tunerToggle.addEventListener("click", toggleTuner);
 savePresetButton.addEventListener("click", savePreset);
+assignShortcutButton.addEventListener("click", () => {
+  const activeId = getActivePresetIdForView();
+  if (!activeId) return;
+  listeningShortcutPresetId = listeningShortcutPresetId === activeId ? null : activeId;
+  renderShortcutControls();
+});
+clearShortcutButton.addEventListener("click", () => {
+  const activeId = getActivePresetIdForView();
+  if (!activeId || !presetShortcuts[activeId]) return;
+  delete presetShortcuts[activeId];
+  savePresetShortcuts();
+  renderPresetButtons();
+});
+looperPedal.addEventListener("click", () => triggerLooper("pedal"));
+looperStop.addEventListener("click", () => triggerLooper("stop"));
+looperUndo.addEventListener("click", () => triggerLooper("undo"));
+looperClear.addEventListener("click", () => triggerLooper("clear"));
+looperSource.addEventListener("change", sendLooperConfig);
+looperLevel.addEventListener("input", sendLooperConfig);
+document.addEventListener("keydown", (event) => {
+  if (listeningShortcutPresetId) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      listeningShortcutPresetId = null;
+      renderShortcutControls();
+      return;
+    }
+    if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+    if (event.code === "Space") {
+      setNotice("shortcutSpaceReserved", true);
+      return;
+    }
+    const label = formatShortcutLabel(event);
+    for (const [id, entry] of Object.entries(presetShortcuts)) {
+      if (entry.code === event.code) delete presetShortcuts[id];
+    }
+    presetShortcuts[listeningShortcutPresetId] = { code: event.code, label };
+    listeningShortcutPresetId = null;
+    savePresetShortcuts();
+    renderPresetButtons();
+    setMessage("");
+    return;
+  }
+
+  if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+  const tag = event.target?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+  if (event.code === "Space") {
+    if (!audioRunning || currentView === "tuner" || tag === "BUTTON") return;
+    event.preventDefault();
+    triggerLooper("pedal");
+    return;
+  }
+
+  const matchedEntry = Object.entries(presetShortcuts).find(([, entry]) => entry.code === event.code);
+  if (!matchedEntry) return;
+  const preset = getAllPresets().find((item) => item.id === matchedEntry[0]);
+  if (!preset) return;
+  event.preventDefault();
+  applyPreset(preset);
+});
 [inputSelect, voiceInputSelect, outputSelect].forEach((select) => {
   select.addEventListener("change", () => {
     localStorage.setItem(`guitarfusion-device-${select.id}`, select.value);
@@ -1243,6 +1486,7 @@ renderPresetButtons();
 renderEngineLabels();
 tunerToggle.querySelector("span:last-child").textContent = t("tunerOff");
 renderTunerReading(null);
+renderLooperStatus(lastLooperStatus);
 for (const control of document.querySelectorAll("[data-setting]:not([type=checkbox])")) {
   const output = document.querySelector(`#${control.id}-value`);
   if (output) output.value = formatControlValue(control, Number(control.value));
@@ -1265,7 +1509,10 @@ async function initializeAudio() {
   }
   await refreshDevices();
   if (startupError) setError(startupError);
-  if (audioRunning) pollAudioStatus();
+  if (audioRunning) {
+    pollLooper();
+    pollAudioStatus();
+  }
 }
 
 initializeAudio();

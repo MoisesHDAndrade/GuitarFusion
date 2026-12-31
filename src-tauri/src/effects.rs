@@ -42,6 +42,7 @@ fn decode_rack_order(packed: u64) -> [RackEffect; 9] {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EffectSettings {
+    pub guitar_enabled: bool,
     pub output_level: f32,
     pub bass: f32,
     pub treble: f32,
@@ -64,6 +65,7 @@ pub struct EffectSettings {
 impl Default for EffectSettings {
     fn default() -> Self {
         Self {
+            guitar_enabled: true,
             output_level: 0.5,
             bass: 0.5,
             treble: 0.5,
@@ -379,6 +381,7 @@ impl Default for ReverbSettings {
 }
 
 pub struct SharedEffectSettings {
+    guitar_enabled: AtomicBool,
     output_level: AtomicU32,
     bass: AtomicU32,
     treble: AtomicU32,
@@ -547,6 +550,7 @@ impl SharedVoiceSettings {
 impl SharedEffectSettings {
     pub fn new(settings: &EffectSettings) -> Self {
         let shared = Self {
+            guitar_enabled: AtomicBool::new(true),
             output_level: AtomicU32::new(0),
             bass: AtomicU32::new(0),
             treble: AtomicU32::new(0),
@@ -588,6 +592,8 @@ impl SharedEffectSettings {
     }
 
     pub fn store(&self, settings: &EffectSettings) {
+        self.guitar_enabled
+            .store(settings.guitar_enabled, Ordering::Relaxed);
         self.output_level
             .store(settings.output_level.to_bits(), Ordering::Relaxed);
         self.bass.store(settings.bass.to_bits(), Ordering::Relaxed);
@@ -660,6 +666,7 @@ impl SharedEffectSettings {
 
     pub fn snapshot(&self) -> EffectSnapshot {
         EffectSnapshot {
+            guitar_enabled: self.guitar_enabled.load(Ordering::Relaxed),
             output_level: load_float(&self.output_level),
             bass: load_float(&self.bass),
             treble: load_float(&self.treble),
@@ -705,6 +712,7 @@ fn load_float(value: &AtomicU32) -> f32 {
 
 #[derive(Clone, Copy)]
 pub struct EffectSnapshot {
+    pub guitar_enabled: bool,
     output_level: f32,
     bass: f32,
     treble: f32,

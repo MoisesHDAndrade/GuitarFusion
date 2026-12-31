@@ -510,9 +510,13 @@ select option {
 }
 
 .preset-button {
+  display: flex;
   min-width: 0;
   height: 30px;
-  padding: 0 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 9px;
   overflow: hidden;
   border: 1px solid #343a32;
   border-radius: 3px;
@@ -521,9 +525,69 @@ select option {
   cursor: pointer;
   font-size: 10px;
   text-align: left;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.preset-button-name {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.preset-shortcut-badge {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border: 1px solid #4d5948;
+  border-radius: 3px;
+  color: #d3fa67;
+  background: #252f23;
+  font-family: "DM Mono", monospace;
+  font-size: 8.5px;
+  line-height: 1.3;
+}
+
+.preset-shortcut-btn,
+.preset-shortcut-clear {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #4d5948;
+  border-radius: 4px;
+  color: #c5ccc0;
+  background: #202620;
+  cursor: pointer;
+  font-size: 10.5px;
   transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.preset-shortcut-clear {
+  width: 30px;
+  padding: 0;
+  font-size: 14px;
+}
+
+.preset-shortcut-btn:hover:not(:disabled),
+.preset-shortcut-clear:hover {
+  border-color: #d3fa67;
+  color: #d3fa67;
+}
+
+.preset-shortcut-btn.has-shortcut {
+  border-color: #6b7d54;
+  color: #e4f5c3;
+  background: #d3fa6714;
+}
+
+.preset-shortcut-btn.is-listening {
+  border-color: #d3fa67;
+  color: #131712;
+  background: #d3fa67;
+  font-weight: 700;
+}
+
+.preset-shortcut-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .preset-button:hover {
@@ -848,7 +912,7 @@ select option {
 
 .preset-strip {
   order: 1;
-  margin-top: 14px;
+  margin-top: 10px;
 }
 
 .preset-strip summary {
@@ -864,6 +928,177 @@ select option {
   border: 1px solid #3f4a3e;
   border-top: 0;
   background: #1a201b;
+}
+
+.looper-strip {
+  order: 1;
+  margin-top: 14px;
+  border: 1px solid #3c463b;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #1f261f, #181e18);
+  overflow: visible;
+}
+
+.looper-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 9px 12px;
+}
+
+.looper-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #596054;
+  flex: 0 0 9px;
+}
+
+.looper-dot[data-mode="recording"] {
+  background: #ff6b57;
+  box-shadow: 0 0 10px #ff6b5799;
+}
+
+.looper-dot[data-mode="playing"] {
+  background: #d3fa67;
+  box-shadow: 0 0 10px #d3fa6788;
+}
+
+.looper-dot[data-mode="overdubbing"] {
+  background: #f0a16d;
+  box-shadow: 0 0 10px #f0a16d99;
+}
+
+.looper-dot[data-mode="stopped"] {
+  background: #93998e;
+}
+
+.looper-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.looper-mode-label {
+  padding: 2px 6px;
+  border: 1px solid #3c463b;
+  border-radius: 3px;
+  color: #93998e;
+  font-size: 9px;
+}
+
+.looper-mode-label[data-mode="recording"] {
+  border-color: #ff6b57;
+  color: #ffb2a6;
+  background: #ff6b5718;
+}
+
+.looper-mode-label[data-mode="playing"] {
+  border-color: #a6c85d;
+  color: #d3fa67;
+  background: #d3fa6714;
+}
+
+.looper-mode-label[data-mode="overdubbing"] {
+  border-color: #f0a16d;
+  color: #f7c5a1;
+  background: #f0a16d18;
+}
+
+.looper-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.looper-pedal,
+.looper-btn {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid #4e594c;
+  border-radius: 4px;
+  color: #d6dcd0;
+  background: #232a23;
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.looper-pedal {
+  min-width: 78px;
+  border-color: #a6c85d;
+  color: #131712;
+  background: #d3fa67;
+}
+
+.looper-pedal[data-mode="recording"] {
+  border-color: #ff6b57;
+  color: #131712;
+  background: #ff826e;
+}
+
+.looper-pedal[data-mode="overdubbing"] {
+  border-color: #f0a16d;
+  color: #131712;
+  background: #f0a16d;
+}
+
+.looper-btn:hover:not(:disabled) {
+  border-color: #d3fa67;
+  color: #d3fa67;
+}
+
+.looper-pedal:disabled,
+.looper-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.looper-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.looper-source-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.looper-source-field .gf-select {
+  width: 112px;
+}
+
+.looper-progress-track {
+  height: 3px;
+  background: #283028;
+  overflow: hidden;
+  border-radius: 0 0 3px 3px;
+}
+
+.looper-progress-fill {
+  height: 100%;
+  background: #d3fa67;
+  transition: width 110ms linear;
+}
+
+.looper-progress-fill[data-mode="recording"] {
+  background: #ff826e;
+}
+
+.looper-progress-fill[data-mode="overdubbing"] {
+  background: #f0a16d;
+}
+
+#effects-rack.is-instrument-muted {
+  opacity: 0.48;
+  transition: opacity 160ms ease;
 }
 
 .guitar-view,

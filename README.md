@@ -5,6 +5,16 @@
 
 [Português](#português) · [English](#english) · [Arquitetura / Architecture](#arquitetura--architecture) · [Versionamento / Versioning](./versioning.md) · [Changelog](./CHANGELOG.md)
 
+## Interface
+
+**Rack de guitarra / Guitar rack**
+
+![Rack de guitarra com biblioteca de efeitos e módulos selecionados](docs/screenshots/rack-guitarra.png)
+
+**Canal de voz / Voice channel**
+
+![Canal de voz com correção de afinação e efeitos](docs/screenshots/canal-voz.png)
+
 ---
 
 ## Português

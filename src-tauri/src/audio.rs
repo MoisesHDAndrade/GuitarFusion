@@ -1,6 +1,7 @@
 use crate::effects::{
     soft_limit, EffectSettings, RackProcessor, SharedEffectSettings, VoiceProcessor, VoiceSettings,
 };
+use crate::looper::{LooperProcessor, SharedLooperState};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -172,6 +173,7 @@ impl AudioControl {
         output_id: String,
         settings: EffectSettings,
         tuner_state: Arc<TunerState>,
+        looper_state: Arc<SharedLooperState>,
     ) -> Result<Self, String> {
         let settings = settings.normalized()?;
         let voice_capture_active = settings.voice.enabled;
@@ -186,6 +188,7 @@ impl AudioControl {
         let worker_failure = Arc::clone(&failure);
         let worker_settings = Arc::clone(&effect_settings);
         let worker_tuner_state = Arc::clone(&tuner_state);
+        let worker_looper_state = Arc::clone(&looper_state);
         let voice_pitch_state = Arc::new(VoicePitchState::default());
         voice_pitch_state.configure(&settings.voice);
         let worker_voice_pitch_state = Arc::clone(&voice_pitch_state);
@@ -201,6 +204,7 @@ impl AudioControl {
                     &output_id,
                     worker_settings,
                     worker_tuner_state,
+                    worker_looper_state,
                     worker_voice_pitch_state,
                     error_sender,
                 ) {
@@ -457,6 +461,7 @@ impl AudioEngine {
         output_id: &str,
         effect_settings: Arc<SharedEffectSettings>,
         tuner_state: Arc<TunerState>,
+        looper_state: Arc<SharedLooperState>,
         voice_pitch_state: Arc<VoicePitchState>,
         error_sender: Sender<AudioWorkerMessage>,
     ) -> Result<Self, String> {
@@ -607,6 +612,7 @@ impl AudioEngine {
             Arc::clone(&effect_settings),
             output_supported.sample_rate(),
             Arc::clone(&voice_pitch_state),
+            Arc::clone(&looper_state),
             error_sender,
         )?;
         let tuner_analyzer =
@@ -1504,6 +1510,7 @@ fn build_output_stream(
     effect_settings: Arc<SharedEffectSettings>,
     sample_rate: u32,
     voice_pitch_state: Arc<VoicePitchState>,
+    looper_state: Arc<SharedLooperState>,
     error_sender: Sender<AudioWorkerMessage>,
 ) -> Result<Stream, String> {
     let channels = config.channels as usize;
@@ -1519,6 +1526,7 @@ fn build_output_stream(
             Arc::clone(&effect_settings),
             sample_rate,
             Arc::clone(&voice_pitch_state),
+            Arc::clone(&looper_state),
             error_callback,
         )
         .map_err(|error| error.to_string()),
@@ -1531,6 +1539,7 @@ fn build_output_stream(
             Arc::clone(&effect_settings),
             sample_rate,
             Arc::clone(&voice_pitch_state),
+            Arc::clone(&looper_state),
             error_callback,
         )
         .map_err(|error| error.to_string()),
@@ -1543,6 +1552,7 @@ fn build_output_stream(
             Arc::clone(&effect_settings),
             sample_rate,
             Arc::clone(&voice_pitch_state),
+            Arc::clone(&looper_state),
             error_callback,
         )
         .map_err(|error| error.to_string()),
@@ -1560,6 +1570,7 @@ fn build_output<T>(
     effect_settings: Arc<SharedEffectSettings>,
     sample_rate: u32,
     voice_pitch_state: Arc<VoicePitchState>,
+    looper_state: Arc<SharedLooperState>,
     error_callback: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream, cpal::Error>
 where
@@ -1567,7 +1578,14 @@ where
 {
     let mut processor = RackProcessor::new(sample_rate);
     let mut voice_processor = VoiceProcessor::new(sample_rate);
+    let mut looper = LooperProcessor::new(sample_rate);
     let mut guitar_alignment_delay = AlignmentDelay::default();
+    let mut guitar_gain = if effect_settings.snapshot().guitar_enabled {
+        1.0_f32
+    } else {
+        0.0_f32
+    };
+    let guitar_gain_step = 1.0 - (-1.0 / (sample_rate as f32 * 0.005)).exp();
     let mut last_voice_input = 0.0_f32;
     let voice_hp_alpha = (-std::f32::consts::TAU * 75.0 / sample_rate as f32).exp();
     let mut voice_hp_prev_in = 0.0_f32;
@@ -1580,14 +1598,22 @@ where
             let frames = data.len() / channels;
             trim_ring_backlog(&mut consumer, frames, sample_rate);
             trim_ring_backlog(&mut voice_consumer, frames, sample_rate);
+            looper.poll_actions(&looper_state);
             let voice_correction = voice_pitch_state.correction();
             let voice_period = voice_pitch_state.period_samples();
+            let guitar_target = if settings.guitar_enabled { 1.0 } else { 0.0 };
 
             for frame in data.chunks_mut(channels) {
                 let input = sanitize_audio_input(consumer.pop().unwrap_or(0.0));
-                let guitar = processor.process(input, settings);
-                let guitar = guitar_alignment_delay
-                    .process(guitar, voice_settings.enabled && voice_settings.autotune);
+                guitar_gain += (guitar_target - guitar_gain) * guitar_gain_step;
+                let guitar = if guitar_gain > 1.0e-5 {
+                    let processed = processor.process(input, settings);
+                    guitar_alignment_delay
+                        .process(processed, voice_settings.enabled && voice_settings.autotune)
+                        * guitar_gain
+                } else {
+                    0.0
+                };
                 let voice_raw = match voice_consumer.pop() {
                     Ok(sample) => {
                         last_voice_input = sanitize_audio_input(sample);
@@ -1608,9 +1634,11 @@ where
                     voice_correction,
                     voice_period,
                 );
-                let sample = soft_limit(guitar + voice);
+                let loop_out = looper.process(guitar, voice, &looper_state);
+                let sample = soft_limit(guitar + voice + loop_out);
                 frame.fill(T::from_sample(sample));
             }
+            looper.publish_status(&looper_state);
         },
         error_callback,
         None,

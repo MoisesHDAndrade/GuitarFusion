@@ -1,10 +1,12 @@
 mod audio;
 mod cab;
 mod effects;
+mod looper;
 mod presets;
 
 use audio::{AudioControl, AudioDeviceList, TunerReading, TunerState};
 use effects::EffectSettings;
+use looper::{LooperAction, LooperStatus, SharedLooperState};
 use presets::Preset;
 use serde::Serialize;
 use std::sync::Arc;
@@ -15,6 +17,7 @@ struct AudioSettings {
     control: Option<AudioControl>,
     effects: EffectSettings,
     tuner: Arc<TunerState>,
+    looper: Arc<SharedLooperState>,
 }
 
 #[derive(Serialize)]
@@ -32,6 +35,7 @@ impl Default for AudioSettings {
             control: None,
             effects: EffectSettings::default(),
             tuner: Arc::new(TunerState::default()),
+            looper: Arc::new(SharedLooperState::default()),
         }
     }
 }
@@ -86,6 +90,7 @@ fn start_audio(
     }
 
     let settings = settings.normalized()?;
+    state.looper.reset_status();
     let control = AudioControl::start(
         input_id,
         input_channel,
@@ -94,6 +99,7 @@ fn start_audio(
         output_id,
         settings.clone(),
         Arc::clone(&state.tuner),
+        Arc::clone(&state.looper),
     )?;
     state.effects = settings;
     state.control = Some(control);
@@ -106,6 +112,7 @@ fn stop_audio(state: State<'_, Mutex<AudioSettings>>) -> Result<(), String> {
     if let Some(control) = state.control.take() {
         control.stop()?;
     }
+    state.looper.reset_status();
     Ok(())
 }
 
@@ -136,6 +143,37 @@ fn get_tuner_reading(state: State<'_, Mutex<AudioSettings>>) -> Result<TunerRead
     state.tuner.reading()
 }
 
+#[tauri::command]
+fn looper_action(action: String, state: State<'_, Mutex<AudioSettings>>) -> Result<(), String> {
+    let state = state.lock().map_err(|error| error.to_string())?;
+    let parsed = match action.as_str() {
+        "pedal" => LooperAction::Pedal,
+        "stop" => LooperAction::Stop,
+        "clear" => LooperAction::Clear,
+        "undo" => LooperAction::Undo,
+        _ => return Err(format!("Unknown looper action: {action}")),
+    };
+    state.looper.trigger(parsed);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_looper_config(
+    source: u8,
+    level: f32,
+    state: State<'_, Mutex<AudioSettings>>,
+) -> Result<(), String> {
+    let state = state.lock().map_err(|error| error.to_string())?;
+    state.looper.set_config(source, level);
+    Ok(())
+}
+
+#[tauri::command]
+fn get_looper_status(state: State<'_, Mutex<AudioSettings>>) -> Result<LooperStatus, String> {
+    let state = state.lock().map_err(|error| error.to_string())?;
+    Ok(state.looper.status())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Mutex::new(AudioSettings::default()))
@@ -147,7 +185,10 @@ fn main() {
             stop_audio,
             set_effect_settings,
             set_tuner_enabled,
-            get_tuner_reading
+            get_tuner_reading,
+            looper_action,
+            set_looper_config,
+            get_looper_status
         ])
         .run(tauri::generate_context!())
         .expect("failed to run GuitarFusion");
