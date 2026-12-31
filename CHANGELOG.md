@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.0] - 2026-12-31
+
+### Novidades
+- add metronome functionality with UI controls and localization (`6610b98`)
+- integrate metronome functionality with audio processing (`b621675`)
+
 ## [1.1.0] - 2026-12-31
 
 ### Novidades
