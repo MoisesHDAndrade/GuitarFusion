@@ -151,3 +151,4 @@ mod tests {
         assert!(first_peak > second_peak, "beat 1 should be accented");
     }
 }
+
