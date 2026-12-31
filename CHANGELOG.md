@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.8.0] - 2026-12-31
+
+### Novidades
+- enhance voice processing and update app version handling (`b5a66be`)
+
 ## [0.7.0] - 2026-12-31
 
 ### Novidades
