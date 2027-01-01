@@ -4,6 +4,7 @@
 /dist
 /src-tauri/gen/schemas
 /PROMPT.md
+/ROADMAP.md
 /versioning.md
 /tools/release.py
 
