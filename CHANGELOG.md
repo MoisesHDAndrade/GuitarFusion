@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.4.0] - 2027-01-01
+
+### Novidades
+- add tests for adaptive stream stability and delay read wrapping (`0796fbc`)
+
 ## [1.3.1] - 2026-12-31
 
 ### Refatorações
