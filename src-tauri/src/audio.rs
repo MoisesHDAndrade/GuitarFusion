@@ -1505,6 +1505,29 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_stream_rate_stays_steady_with_matched_clocks_over_ten_minutes() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::new(32_768);
+        let mut stream = super::AdaptiveStream::new(48_000);
+        for block in 0..(48_000 * 600 / 512) {
+            for _ in 0..512 {
+                producer.push(0.1).unwrap();
+            }
+            stream.begin_block(&mut consumer, 512);
+            for _ in 0..512 {
+                stream.next_sample(&mut consumer);
+            }
+            stream.end_block(&consumer);
+            if block > 48_000 * 60 / 512 {
+                assert!(
+                    (stream.step - 1.0).abs() < 0.001,
+                    "rate drifted to {} at block {block}",
+                    stream.step
+                );
+            }
+        }
+    }
+
+    #[test]
     fn adaptive_stream_handles_faster_slower_and_huge_burst_clocks_without_glitches() {
         use std::f32::consts::TAU;
 
@@ -1834,11 +1857,11 @@ impl AdaptiveStream {
         let midpoint = available as f32 - (frames as f32 * 0.5);
         let alpha = (frames as f32 / (self.sample_rate as f32 * 0.35)).clamp(0.005, 0.08);
         self.avg_fill += alpha * (midpoint - self.avg_fill);
-        let error = (self.avg_fill - target) / target;
-        let block_scale = (frames as f32 / 256.0).clamp(0.25, 8.0);
-        self.rate_offset =
-            (self.rate_offset + error * 0.000015 * block_scale).clamp(-0.004, 0.004);
-        self.step = (1.0 + self.rate_offset + error * 0.0008).clamp(0.996, 1.004);
+        // PI criticamente amortecido; o erro em segundos independe do tamanho do alvo.
+        let error = (self.avg_fill - target) / self.sample_rate as f32;
+        let dt = frames as f32 / self.sample_rate as f32;
+        self.rate_offset = (self.rate_offset + error * 0.0064 * dt).clamp(-0.004, 0.004);
+        self.step = (1.0 + self.rate_offset + error * 0.16).clamp(0.996, 1.004);
     }
 
     fn end_block(&mut self, consumer: &Consumer<f32>) {

@@ -1428,9 +1428,10 @@ pub fn soft_limit(sample: f32) -> f32 {
 fn read_delay(buffer: &[f32], write_index: usize, delay_samples: f32) -> f32 {
     let length = buffer.len();
     let read_position = (write_index as f32 - delay_samples.max(1.0)).rem_euclid(length as f32);
-    let first_index = read_position.floor() as usize;
+    // rem_euclid pode arredondar para exatamente `length` em f32.
+    let first_index = read_position.floor() as usize % length;
     let second_index = (first_index + 1) % length;
-    let fraction = read_position - first_index as f32;
+    let fraction = read_position - read_position.floor();
     buffer[first_index] * (1.0 - fraction) + buffer[second_index] * fraction
 }
 
@@ -1489,6 +1490,13 @@ mod tests {
         let mut settings = EffectSettings::default();
         settings.delay.feedback = f32::NAN;
         assert!(settings.normalized().is_err());
+    }
+
+    #[test]
+    fn delay_read_wraps_when_rounding_lands_on_buffer_length() {
+        let mut buffer = vec![0.0; 2882];
+        buffer[0] = 0.5;
+        assert_eq!(super::read_delay(&buffer, 1200, 1200.00001_f32.next_up()), 0.5);
     }
 
     #[test]
